@@ -4,6 +4,76 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>PanierPartagé — Listes de Courses Collaboratives</title>
+    <meta name="theme-color" content="#059669">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="PanierPartagé">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='36' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
+    <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='36' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
+    <link id="pwa-manifest-link" rel="manifest" href="">
+    <script>
+        // Generate high-res PNG app icon & dynamic PWA manifest for Android & iOS home screens
+        (function setupMobileAppIcon() {
+            try {
+                var size = 512;
+                var canvas = document.createElement('canvas');
+                canvas.width = size;
+                canvas.height = size;
+                var ctx = canvas.getContext('2d');
+                if (ctx) {
+                    var grad = ctx.createLinearGradient(0, 0, size, size);
+                    grad.addColorStop(0, '#10b981');
+                    grad.addColorStop(1, '#047857');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(0, 0, size, size);
+
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.fillStyle = '#ffffff';
+                    ctx.lineWidth = 36;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+
+                    ctx.beginPath();
+                    ctx.moveTo(96, 134);
+                    ctx.lineTo(144, 134);
+                    ctx.lineTo(188, 336);
+                    ctx.lineTo(384, 336);
+                    ctx.lineTo(436, 174);
+                    ctx.lineTo(154, 174);
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.arc(198, 404, 26, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.beginPath();
+                    ctx.arc(366, 404, 26, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    var pngDataUrl = canvas.toDataURL('image/png');
+                    var appleLink = document.getElementById('apple-touch-icon-link');
+                    if (appleLink) appleLink.href = pngDataUrl;
+
+                    var manifestObj = {
+                        name: 'PanierPartagé',
+                        short_name: 'PanierPartagé',
+                        start_url: window.location.pathname || './',
+                        display: 'standalone',
+                        background_color: '#f8fafc',
+                        theme_color: '#059669',
+                        icons: [
+                            { src: pngDataUrl, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+                            { src: pngDataUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+                        ]
+                    };
+                    var manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+                    var manifestLink = document.getElementById('pwa-manifest-link');
+                    if (manifestLink) manifestLink.href = URL.createObjectURL(manifestBlob);
+                }
+            } catch (e) {}
+        })();
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
