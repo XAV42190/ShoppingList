@@ -1,0 +1,1490 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PanierPartagé — Listes de courses collaboratives</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+            -webkit-tap-highlight-color: transparent;
+        }
+        h1, h2, h3, .font-display {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        /* Smooth transitions */
+        .item-enter {
+            animation: slideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .checkbox-pop:active {
+            transform: scale(0.88);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-50 text-slate-900 selection:bg-emerald-100 selection:text-emerald-900">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-screen" class="fixed inset-0 z-50 bg-slate-50 flex flex-col items-center justify-center transition-opacity duration-300">
+        <div class="w-14 h-14 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/20 mb-4 animate-bounce">
+            <i data-lucide="shopping-bag" class="w-7 h-7"></i>
+        </div>
+        <h2 class="font-display font-bold text-xl text-slate-800">PanierPartagé</h2>
+        <p class="text-sm text-slate-500 mt-1">Synchronisation de vos listes...</p>
+    </div>
+
+    <!-- Onboarding / Profile Setup Modal (First time or editing profile) -->
+    <div id="profile-modal" class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 item-enter">
+            <div class="flex items-center justify-between mb-6">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                        <i data-lucide="user-check" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-display font-bold text-lg text-slate-900" id="profile-modal-title">Votre Profil</h3>
+                        <p class="text-xs text-slate-500">Visible par les membres de vos listes</p>
+                    </div>
+                </div>
+                <button id="close-profile-btn" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition hidden">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form id="profile-form" class="space-y-5">
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Prénom ou Pseudo</label>
+                    <input type="text" id="profile-name-input" required maxlength="24" placeholder="Ex: Camille, Thomas, Maman..."
+                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition text-slate-900 font-medium">
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-2">Couleur de votre badge</label>
+                    <div id="color-picker" class="grid grid-cols-6 gap-2.5">
+                        <!-- Colors injected by JS -->
+                    </div>
+                </div>
+
+                <div class="pt-2">
+                    <button type="submit" class="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2">
+                        <span>Enregistrer et continuer</span>
+                        <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </form>
+
+            <!-- Account Switcher / Simulation helper -->
+            <div class="mt-6 pt-5 border-t border-slate-100">
+                <p class="text-xs text-slate-400 mb-2 flex items-center gap-1.5">
+                    <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-600"></i>
+                    <span>Identifiant unique : <code id="display-user-uid" class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-600 select-all">...</code></span>
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Create or Join List -->
+    <div id="list-modal" class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 item-enter">
+            <div class="flex items-center justify-between mb-5">
+                <h3 class="font-display font-bold text-xl text-slate-900">Ajouter une liste</h3>
+                <button onclick="closeModal('list-modal')" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Tabs -->
+            <div class="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl mb-6">
+                <button type="button" id="tab-create-btn" onclick="switchListModalTab('create')" class="py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition">
+                    Créer une liste
+                </button>
+                <button type="button" id="tab-join-btn" onclick="switchListModalTab('join')" class="py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">
+                    Rejoindre (Code)
+                </button>
+            </div>
+
+            <!-- Create Form -->
+            <form id="create-list-form" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Nom de la liste</label>
+                    <input type="text" id="new-list-name" required maxlength="35" placeholder="Ex: Courses de la semaine, Barbecue..."
+                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Icône</label>
+                    <div id="list-icon-picker" class="grid grid-cols-6 gap-2">
+                        <!-- Icons injected by JS -->
+                    </div>
+                </div>
+                <button type="submit" class="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition mt-2">
+                    Créer la liste partagée
+                </button>
+            </form>
+
+            <!-- Join Form -->
+            <form id="join-list-form" class="space-y-4 hidden">
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Code d'invitation</label>
+                    <input type="text" id="join-code-input" required maxlength="12" placeholder="Ex: SHOP-4829"
+                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition uppercase font-mono text-center text-lg tracking-wider">
+                    <p class="text-xs text-slate-500 mt-2">Demandez le code à 4 chiffres à un membre ayant déjà accès à la liste.</p>
+                </div>
+                <button type="submit" class="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl shadow-md transition mt-2">
+                    Rejoindre cette liste
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Share & Members -->
+    <div id="share-modal" class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 item-enter">
+            <div class="flex items-center justify-between mb-5">
+                <div>
+                    <h3 class="font-display font-bold text-xl text-slate-900">Partager & Membres</h3>
+                    <p class="text-xs text-slate-500" id="share-modal-list-name">Liste</p>
+                </div>
+                <button onclick="closeModal('share-modal')" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Invite Code Box -->
+            <div class="bg-emerald-50/80 border border-emerald-200/80 rounded-2xl p-4 mb-6">
+                <span class="text-xs font-semibold uppercase tracking-wider text-emerald-700 block mb-1">Code d'invitation à partager</span>
+                <div class="flex items-center justify-between gap-2">
+                    <code id="share-invite-code" class="font-mono text-2xl font-bold text-emerald-950 tracking-wider">SHOP-0000</code>
+                    <button type="button" onclick="copyInviteCode()" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-xl transition flex items-center gap-1.5 shadow-sm">
+                        <i data-lucide="copy" class="w-4 h-4"></i>
+                        <span>Copier</span>
+                    </button>
+                </div>
+                <p class="text-xs text-emerald-700/80 mt-2">Toute personne possédant ce code peut rejoindre la liste, ajouter des articles et cocher ses achats.</p>
+            </div>
+
+            <!-- Members List -->
+            <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Membres ayant accès (<span id="share-members-count">0</span>)</h4>
+                <div id="share-members-list" class="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                    <!-- Injected by JS -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Quick Reassign Member -->
+    <div id="reassign-modal" class="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-xs w-full p-5 shadow-2xl border border-slate-100 item-enter">
+            <div class="flex items-center justify-between mb-3">
+                <h4 class="font-display font-bold text-base text-slate-900">Qui s'en occupe ?</h4>
+                <button onclick="closeModal('reassign-modal')" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <p id="reassign-item-label" class="text-xs text-slate-500 mb-3 truncate font-medium">Article</p>
+            <div id="reassign-options" class="space-y-1.5 max-h-64 overflow-y-auto">
+                <!-- Member buttons injected by JS -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Confirm Delete / Clear -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 item-enter">
+            <div class="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-4">
+                <i data-lucide="trash-2" class="w-6 h-6"></i>
+            </div>
+            <h3 id="confirm-title" class="font-display font-bold text-lg text-slate-900 mb-1">Confirmer l'action</h3>
+            <p id="confirm-message" class="text-sm text-slate-500 mb-6">Êtes-vous sûr de vouloir continuer ?</p>
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="closeModal('confirm-modal')" class="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition">
+                    Annuler
+                </button>
+                <button id="confirm-action-btn" class="py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl transition shadow-sm">
+                    Confirmer
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN APP SHELL -->
+    <div class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto">
+
+        <!-- SIDEBAR (Desktop) / TOP DRAWER (Mobile) -->
+        <aside class="w-full lg:w-80 bg-white lg:border-r border-b lg:border-b-0 border-slate-200/80 flex flex-col shrink-0">
+            <!-- Brand & User Header -->
+            <div class="p-4 sm:p-5 flex items-center justify-between border-b border-slate-100">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+                        <i data-lucide="shopping-bag" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <span class="font-display font-extrabold text-lg tracking-tight text-slate-900 block leading-none">PanierPartagé</span>
+                        <span class="text-[11px] font-medium text-emerald-600 flex items-center gap-1 mt-0.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            En direct
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Current User Profile Pill -->
+                <button onclick="openProfileModal()" title="Modifier mon profil" class="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/80 transition border border-slate-200/60">
+                    <span id="header-user-avatar" class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white bg-emerald-600">?</span>
+                    <span id="header-user-name" class="text-xs font-semibold text-slate-700 max-w-[90px] truncate">Profil</span>
+                    <i data-lucide="settings-2" class="w-3.5 h-3.5 text-slate-400"></i>
+                </button>
+            </div>
+
+            <!-- Lists Section -->
+            <div class="p-4 flex-1 overflow-y-auto">
+                <div class="flex items-center justify-between mb-3 px-1">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Mes Listes</span>
+                    <button onclick="openListModal('create')" class="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition">
+                        <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                        <span>Nouvelle</span>
+                    </button>
+                </div>
+
+                <!-- Horizontal scroll on mobile, vertical list on desktop -->
+                <div id="lists-nav" class="flex lg:flex-col gap-2 overflow-x-auto pb-2 lg:pb-0">
+                    <!-- Lists injected by JS -->
+                </div>
+
+                <!-- Quick Join Banner on Desktop -->
+                <div class="hidden lg:block mt-6 p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
+                    <p class="text-xs font-semibold text-slate-700 mb-1">Rejoindre un foyer ?</p>
+                    <p class="text-xs text-slate-500 mb-3">Entrez un code d'invitation pour collaborer sur une liste existante.</p>
+                    <button onclick="openListModal('join')" class="w-full py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 shadow-2xs">
+                        <i data-lucide="key-round" class="w-3.5 h-3.5 text-slate-500"></i>
+                        <span>Saisir un code</span>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN WORKSPACE -->
+        <main class="flex-1 flex flex-col min-w-0 bg-slate-50/50">
+            
+            <!-- Empty State (No list selected or created) -->
+            <div id="empty-workspace" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center">
+                <div class="w-16 h-16 rounded-3xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-4">
+                    <i data-lucide="list-plus" class="w-8 h-8"></i>
+                </div>
+                <h2 class="font-display font-bold text-xl text-slate-900 mb-2">Aucune liste sélectionnée</h2>
+                <p class="text-sm text-slate-500 max-w-md mb-6">Créez votre première liste de courses ou rejoignez celle de votre foyer avec un code d'invitation.</p>
+                <div class="flex flex-wrap items-center justify-center gap-3">
+                    <button onclick="openListModal('create')" class="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition flex items-center gap-2">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        <span>Créer une liste</span>
+                    </button>
+                    <button onclick="openListModal('join')" class="px-5 py-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-xl transition flex items-center gap-2">
+                        <i data-lucide="users" class="w-4 h-4"></i>
+                        <span>Rejoindre avec un code</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Active List Content -->
+            <div id="active-workspace" class="flex-1 flex flex-col hidden">
+                
+                <!-- Top List Header -->
+                <header class="bg-white border-b border-slate-200/80 px-4 sm:px-8 py-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div class="flex items-center gap-3.5">
+                            <div id="active-list-icon" class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl shrink-0">
+                                🛒
+                            </div>
+                            <div>
+                                <div class="flex items-center gap-2.5 flex-wrap">
+                                    <h1 id="active-list-title" class="font-display font-bold text-xl sm:text-2xl text-slate-900">Courses</h1>
+                                    <button onclick="openShareModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-mono font-bold transition" title="Partager ce code">
+                                        <i data-lucide="share-2" class="w-3 h-3"></i>
+                                        <span id="active-list-code">SHOP-0000</span>
+                                    </button>
+                                </div>
+                                <!-- Members Avatars Stack -->
+                                <div class="flex items-center gap-2 mt-1.5">
+                                    <div id="active-members-avatars" class="flex -space-x-2 overflow-hidden">
+                                        <!-- Avatars injected -->
+                                    </div>
+                                    <button onclick="openShareModal()" class="text-xs font-medium text-slate-500 hover:text-emerald-600 transition flex items-center gap-1">
+                                        <span id="active-members-label">1 membre</span>
+                                        <span>• Inviter</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Header Actions -->
+                        <div class="flex items-center gap-2 self-end sm:self-center">
+                            <button onclick="openShareModal()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold rounded-xl transition flex items-center gap-2 shadow-xs">
+                                <i data-lucide="user-plus" class="w-4 h-4"></i>
+                                <span>Partager</span>
+                            </button>
+                            <button onclick="confirmDeleteList()" title="Quitter ou supprimer la liste" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Progress & Member Breakdown Bar -->
+                    <div class="mt-5 pt-4 border-t border-slate-100">
+                        <div class="flex items-center justify-between text-xs font-semibold mb-2">
+                            <span class="text-slate-600" id="progress-text">0 / 0 articles récupérés</span>
+                            <span class="text-emerald-600" id="progress-percent">0%</span>
+                        </div>
+                        <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div id="progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-500 ease-out" style="width: 0%"></div>
+                        </div>
+                        <!-- Per-member mini summary -->
+                        <div id="member-stats-strip" class="flex flex-wrap items-center gap-2 mt-3">
+                            <!-- Injected by JS -->
+                        </div>
+                    </div>
+                </header>
+
+                <!-- Add Item Form Bar -->
+                <section class="px-4 sm:px-8 pt-5 pb-2">
+                    <form id="add-item-form" class="bg-white p-3 sm:p-4 rounded-2xl shadow-xs border border-slate-200/90 flex flex-col md:flex-row gap-2.5">
+                        <!-- Product Name -->
+                        <div class="flex-1 flex items-center gap-2 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70 focus-within:border-emerald-500 focus-within:bg-white transition">
+                            <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                            <input type="text" id="item-name-input" required placeholder="Ajouter un produit (ex: Tomates cerises, Lait...)"
+                                class="w-full bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none">
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:flex items-center gap-2">
+                            <!-- Quantity -->
+                            <input type="text" id="item-qty-input" placeholder="Qté (ex: 2 kg)" maxlength="20"
+                                class="w-full sm:w-28 px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200/70 text-sm text-slate-700 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white outline-none transition">
+
+                            <!-- Category -->
+                            <select id="item-category-select" aria-label="Catégorie"
+                                class="w-full sm:w-40 px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200/70 text-sm text-slate-700 focus:border-emerald-500 focus:bg-white outline-none transition cursor-pointer">
+                                <option value="fruits">🥦 Fruits & Légumes</option>
+                                <option value="frais">🧀 Frais & Crèmerie</option>
+                                <option value="epicerie">🍝 Épicerie</option>
+                                <option value="boissons">🧃 Boissons</option>
+                                <option value="boulangerie">🥖 Boulangerie</option>
+                                <option value="maison">🧼 Maison & Hygiène</option>
+                                <option value="autre" selected>📦 Autre</option>
+                            </select>
+
+                            <!-- Assignee Selector -->
+                            <select id="item-assignee-select" aria-label="Personne assignée"
+                                class="col-span-2 sm:w-44 px-3 py-2.5 bg-emerald-50/70 rounded-xl border border-emerald-200/80 text-sm font-medium text-emerald-900 focus:border-emerald-500 outline-none transition cursor-pointer">
+                                <option value="">👤 Non assigné</option>
+                                <!-- Members injected dynamically -->
+                            </select>
+                        </div>
+
+                        <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 shrink-0">
+                            <span>Ajouter</span>
+                        </button>
+                    </form>
+                </section>
+
+                <!-- Filter Bar -->
+                <section class="px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div id="filter-pills" class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 max-w-full">
+                        <!-- Filter buttons injected by JS -->
+                    </div>
+
+                    <div class="flex items-center gap-2 ml-auto">
+                        <button id="clear-checked-btn" onclick="confirmClearChecked()" class="hidden text-xs font-semibold text-slate-500 hover:text-rose-600 px-3 py-1.5 rounded-lg hover:bg-rose-50 transition flex items-center gap-1.5">
+                            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                            <span>Nettoyer les validés</span>
+                        </button>
+                    </div>
+                </section>
+
+                <!-- Shopping Items List -->
+                <section class="px-4 sm:px-8 pb-12 flex-1">
+                    <!-- Unchecked Items -->
+                    <div id="items-pending-container" class="space-y-4">
+                        <!-- Grouped or flat items injected by JS -->
+                    </div>
+
+                    <!-- Checked Items Section -->
+                    <div id="items-checked-section" class="mt-8 hidden">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
+                                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>
+                                <span>Déjà dans le panier (<span id="checked-count">0</span>)</span>
+                            </h3>
+                        </div>
+                        <div id="items-checked-container" class="space-y-2 opacity-80">
+                            <!-- Checked items injected by JS -->
+                        </div>
+                    </div>
+
+                    <!-- Empty Filter State -->
+                    <div id="empty-items-state" class="hidden py-14 text-center">
+                        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                            <i data-lucide="shopping-cart" class="w-6 h-6"></i>
+                        </div>
+                        <p class="text-sm font-semibold text-slate-700">Aucun article à afficher ici</p>
+                        <p class="text-xs text-slate-400 mt-1">Ajoutez un produit ci-dessus ou changez de filtre.</p>
+                    </div>
+                </section>
+
+            </div>
+        </main>
+    </div>
+
+    <!-- Firebase SDK & Application Logic -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import {
+            getFirestore,
+            doc,
+            getDoc,
+            setDoc,
+            addDoc,
+            updateDoc,
+            deleteDoc,
+            onSnapshot,
+            collection,
+            arrayUnion,
+            arrayRemove
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // 1. CONFIGURATION & CONSTANTS
+        // ==========================================
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'panier-partage-default';
+        const firebaseConfig = JSON.parse(__firebase_config);
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const AVATAR_COLORS = [
+            { id: 'emerald', bg: '#059669', light: '#d1fae5', text: '#065f46' },
+            { id: 'blue',    bg: '#2563eb', light: '#dbeafe', text: '#1e40af' },
+            { id: 'amber',   bg: '#d97706', light: '#fef3c7', text: '#92400e' },
+            { id: 'rose',    bg: '#e11d48', light: '#ffe4e6', text: '#9f1239' },
+            { id: 'violet',  bg: '#7c3aed', light: '#ede9fe', text: '#5b21b6' },
+            { id: 'cyan',    bg: '#0891b2', light: '#cffafe', text: '#155e75' }
+        ];
+
+        const LIST_ICONS = ['🛒', '🥗', '🍖', '🏠', '💊', '🎉', '👶', '🐾', '🏕️', '🍷', '🥐', '🎁'];
+
+        const CATEGORIES = {
+            fruits:      { label: 'Fruits & Légumes', emoji: '🥦', order: 1 },
+            frais:       { label: 'Frais & Crèmerie', emoji: '🧀', order: 2 },
+            boulangerie: { label: 'Boulangerie',      emoji: '🥖', order: 3 },
+            epicerie:    { label: 'Épicerie',         emoji: '🍝', order: 4 },
+            boissons:    { label: 'Boissons',         emoji: '🧃', order: 5 },
+            maison:      { label: 'Maison & Hygiène', emoji: '🧼', order: 6 },
+            autre:       { label: 'Autre',            emoji: '📦', order: 7 }
+        };
+
+        // ==========================================
+        // 2. APPLICATION STATE
+        // ==========================================
+        let currentUser = null;
+        let userProfile = null; // { uid, name, colorId }
+        let allLists = [];      // Lists where currentUser is a member
+        let activeListId = null;
+        let activeItems = [];
+        let currentFilter = 'all'; // 'all' | 'mine' | 'unassigned' | 'member:<uid>'
+        let selectedProfileColor = 'emerald';
+        let selectedListIcon = '🛒';
+
+        let unsubscribeLists = null;
+        let unsubscribeItems = null;
+
+        // ==========================================
+        // 3. UI HELPERS & MODALS
+        // ==========================================
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = type === 'error'
+                ? 'bg-rose-900 text-white border-rose-700'
+                : 'bg-slate-900 text-white border-slate-700';
+            const icon = type === 'error' ? 'alert-circle' : 'check-circle-2';
+
+            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl border text-sm font-medium item-enter ${colors}`;
+            toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-emerald-400 shrink-0"></i><span>${escapeHtml(message)}</span>`;
+            container.appendChild(toast);
+            lucide.createIcons({ nodes: [toast] });
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(8px)';
+                toast.style.transition = 'all 0.25s ease';
+                setTimeout(() => toast.remove(), 250);
+            }, 3000);
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function getColorObj(colorId) {
+            return AVATAR_COLORS.find(c => c.id === colorId) || AVATAR_COLORS[0];
+        }
+
+        function getInitials(name) {
+            if (!name) return '?';
+            const parts = name.trim().split(/\s+/);
+            if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+            return name.slice(0, 2).toUpperCase();
+        }
+
+        window.closeModal = function(id) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.classList.add('hidden');
+                el.classList.remove('flex');
+            }
+        };
+
+        function openModal(id) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.classList.remove('hidden');
+                el.classList.add('flex');
+            }
+        }
+
+        // ==========================================
+        // 4. AUTHENTICATION & PROFILE MANAGEMENT
+        // ==========================================
+        async function initAuth() {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Erreur d'authentification:", error);
+                showToast("Erreur de connexion au serveur", "error");
+            }
+        }
+
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) return;
+            currentUser = user;
+            document.getElementById('display-user-uid').textContent = user.uid;
+
+            await loadOrCreateUserProfile(user.uid);
+            hideLoadingScreen();
+            subscribeToSharedLists();
+        });
+
+        function hideLoadingScreen() {
+            const loader = document.getElementById('loading-screen');
+            loader.style.opacity = '0';
+            setTimeout(() => loader.classList.add('hidden'), 300);
+        }
+
+        async function loadOrCreateUserProfile(uid) {
+            const profileRef = doc(db, 'artifacts', appId, 'users', uid, 'profile', 'info');
+            try {
+                const snap = await getDoc(profileRef);
+                if (snap.exists()) {
+                    userProfile = snap.data();
+                    updateHeaderProfileUI();
+                } else {
+                    // Prompt user to set their display name
+                    openProfileModal(true);
+                }
+            } catch (err) {
+                console.error("Erreur lecture profil:", err);
+                openProfileModal(true);
+            }
+        }
+
+        function updateHeaderProfileUI() {
+            if (!userProfile) return;
+            const color = getColorObj(userProfile.colorId);
+            const avatarEl = document.getElementById('header-user-avatar');
+            const nameEl = document.getElementById('header-user-name');
+
+            avatarEl.textContent = getInitials(userProfile.name);
+            avatarEl.style.backgroundColor = color.bg;
+            nameEl.textContent = userProfile.name;
+        }
+
+        window.openProfileModal = function(isFirstTime = false) {
+            renderColorPicker();
+            const titleEl = document.getElementById('profile-modal-title');
+            const closeBtn = document.getElementById('close-profile-btn');
+            const nameInput = document.getElementById('profile-name-input');
+
+            if (userProfile) {
+                titleEl.textContent = "Modifier mon profil";
+                nameInput.value = userProfile.name;
+                selectedProfileColor = userProfile.colorId || 'emerald';
+                renderColorPicker();
+                closeBtn.classList.remove('hidden');
+            } else {
+                titleEl.textContent = "Bienvenue ! Qui êtes-vous ?";
+                nameInput.value = "";
+                if (isFirstTime) closeBtn.classList.add('hidden');
+            }
+            openModal('profile-modal');
+            setTimeout(() => nameInput.focus(), 100);
+        };
+
+        document.getElementById('close-profile-btn').addEventListener('click', () => closeModal('profile-modal'));
+
+        function renderColorPicker() {
+            const container = document.getElementById('color-picker');
+            container.innerHTML = AVATAR_COLORS.map(c => {
+                const selected = c.id === selectedProfileColor;
+                return `
+                    <button type="button" onclick="selectProfileColor('${c.id}')"
+                        class="h-10 rounded-xl flex items-center justify-center transition ${selected ? 'ring-2 ring-offset-2 ring-slate-900 scale-105' : 'opacity-80 hover:opacity-100'}"
+                        style="background-color: ${c.bg}">
+                        ${selected ? '<i data-lucide="check" class="w-4 h-4 text-white"></i>' : ''}
+                    </button>
+                `;
+            }).join('');
+            lucide.createIcons({ nodes: [container] });
+        }
+
+        window.selectProfileColor = function(colorId) {
+            selectedProfileColor = colorId;
+            renderColorPicker();
+        };
+
+        document.getElementById('profile-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!currentUser) return;
+            const name = document.getElementById('profile-name-input').value.trim();
+            if (!name) return;
+
+            const newProfile = {
+                uid: currentUser.uid,
+                name: name,
+                colorId: selectedProfileColor,
+                updatedAt: Date.now()
+            };
+
+            try {
+                // Save in private user profile
+                const profileRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'profile', 'info');
+                await setDoc(profileRef, newProfile);
+                userProfile = newProfile;
+                updateHeaderProfileUI();
+
+                // Update user info inside all shared lists they belong to
+                for (const list of allLists) {
+                    const listRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_lists', list.id);
+                    await updateDoc(listRef, {
+                        [`members.${currentUser.uid}`]: {
+                            uid: currentUser.uid,
+                            name: newProfile.name,
+                            colorId: newProfile.colorId
+                        }
+                    });
+                }
+
+                // If user has no lists yet, create a helpful starter list automatically
+                if (allLists.length === 0) {
+                    await createNewShoppingList("Courses de la semaine", "🛒", true);
+                }
+
+                closeModal('profile-modal');
+                showToast(`Profil enregistré : ${name}`);
+            } catch (err) {
+                console.error("Erreur sauvegarde profil:", err);
+                showToast("Impossible de sauvegarder le profil", "error");
+            }
+        });
+
+        // ==========================================
+        // 5. SHARED LISTS MANAGEMENT (FIRESTORE)
+        // ==========================================
+        function subscribeToSharedLists() {
+            if (!currentUser) return;
+            if (unsubscribeLists) unsubscribeLists();
+
+            const listsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_lists');
+            unsubscribeLists = onSnapshot(listsCol, (snapshot) => {
+                const fetched = [];
+                snapshot.forEach(docSnap => {
+                    const data = docSnap.data();
+                    if (data.memberIds && Array.isArray(data.memberIds) && data.memberIds.includes(currentUser.uid)) {
+                        fetched.push({ id: docSnap.id, ...data });
+                    }
+                });
+
+                // Sort by creation date descending
+                fetched.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                allLists = fetched;
+
+                renderListsSidebar();
+
+                // Select first list if none active or active was deleted
+                if (allLists.length === 0) {
+                    activeListId = null;
+                    renderActiveWorkspace();
+                } else if (!activeListId || !allLists.some(l => l.id === activeListId)) {
+                    selectList(allLists[0].id);
+                } else {
+                    renderActiveWorkspace();
+                }
+            }, (error) => {
+                console.error("Erreur synchronisation listes:", error);
+            });
+        }
+
+        function generateInviteCode() {
+            const digits = Math.floor(1000 + Math.random() * 9000);
+            return `SHOP-${digits}`;
+        }
+
+        async function createNewShoppingList(name, icon, withSampleItems = false) {
+            if (!currentUser) return;
+            const author = userProfile || { uid: currentUser.uid, name: 'Utilisateur', colorId: 'emerald' };
+            const inviteCode = generateInviteCode();
+
+            const listData = {
+                name: name.trim(),
+                icon: icon || '🛒',
+                inviteCode: inviteCode,
+                createdBy: currentUser.uid,
+                createdAt: Date.now(),
+                memberIds: [currentUser.uid],
+                members: {
+                    [currentUser.uid]: {
+                        uid: currentUser.uid,
+                        name: author.name,
+                        colorId: author.colorId
+                    }
+                }
+            };
+
+            const listsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_lists');
+            const docRef = await addDoc(listsCol, listData);
+
+            if (withSampleItems) {
+                const itemsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_items');
+                const samples = [
+                    { name: 'Pommes Gala', qty: '1.5 kg', category: 'fruits', assignedTo: currentUser.uid },
+                    { name: 'Lait demi-écrémé', qty: '1 pack', category: 'frais', assignedTo: '' },
+                    { name: 'Baguette tradition', qty: '2', category: 'boulangerie', assignedTo: currentUser.uid }
+                ];
+                for (const s of samples) {
+                    await addDoc(itemsCol, {
+                        listId: docRef.id,
+                        name: s.name,
+                        qty: s.qty,
+                        category: s.category,
+                        assignedTo: s.assignedTo,
+                        checked: false,
+                        checkedBy: null,
+                        checkedAt: null,
+                        createdBy: currentUser.uid,
+                        createdAt: Date.now()
+                    });
+                }
+            }
+
+            selectList(docRef.id);
+            return docRef.id;
+        }
+
+        window.openListModal = function(tab = 'create') {
+            renderListIconPicker();
+            switchListModalTab(tab);
+            document.getElementById('new-list-name').value = '';
+            document.getElementById('join-code-input').value = '';
+            openModal('list-modal');
+        };
+
+        window.switchListModalTab = function(tab) {
+            const createForm = document.getElementById('create-list-form');
+            const joinForm = document.getElementById('join-list-form');
+            const createBtn = document.getElementById('tab-create-btn');
+            const joinBtn = document.getElementById('tab-join-btn');
+
+            if (tab === 'create') {
+                createForm.classList.remove('hidden');
+                joinForm.classList.add('hidden');
+                createBtn.className = 'py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition';
+                joinBtn.className = 'py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
+            } else {
+                createForm.classList.add('hidden');
+                joinForm.classList.remove('hidden');
+                joinBtn.className = 'py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition';
+                createBtn.className = 'py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
+            }
+        };
+
+        function renderListIconPicker() {
+            const container = document.getElementById('list-icon-picker');
+            container.innerHTML = LIST_ICONS.map(icon => {
+                const isSelected = icon === selectedListIcon;
+                return `
+                    <button type="button" onclick="selectListIcon('${icon}')"
+                        class="h-10 rounded-xl text-lg flex items-center justify-center transition border ${isSelected ? 'bg-emerald-50 border-emerald-500 scale-105' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}">
+                        ${icon}
+                    </button>
+                `;
+            }).join('');
+        }
+
+        window.selectListIcon = function(icon) {
+            selectedListIcon = icon;
+            renderListIconPicker();
+        };
+
+        document.getElementById('create-list-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const name = document.getElementById('new-list-name').value.trim();
+            if (!name) return;
+
+            try {
+                await createNewShoppingList(name, selectedListIcon, false);
+                closeModal('list-modal');
+                showToast(`Liste "${name}" créée !`);
+            } catch (err) {
+                console.error("Erreur création liste:", err);
+                showToast("Erreur lors de la création", "error");
+            }
+        });
+
+        document.getElementById('join-list-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!currentUser) return;
+            const rawCode = document.getElementById('join-code-input').value.trim().toUpperCase();
+            if (!rawCode) return;
+
+            try {
+                // Fetch public lists to find matching inviteCode (Rule 2: simple collection query, filter in JS)
+                const listsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_lists');
+                const { getDocs } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+                const snapshot = await getDocs(listsCol);
+
+                let matchedList = null;
+                snapshot.forEach(docSnap => {
+                    const data = docSnap.data();
+                    if (data.inviteCode && data.inviteCode.toUpperCase() === rawCode) {
+                        matchedList = { id: docSnap.id, ...data };
+                    }
+                });
+
+                if (!matchedList) {
+                    showToast("Code d'invitation introuvable", "error");
+                    return;
+                }
+
+                const memberInfo = userProfile || { uid: currentUser.uid, name: 'Nouveau membre', colorId: 'blue' };
+                const listRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_lists', matchedList.id);
+
+                await updateDoc(listRef, {
+                    memberIds: arrayUnion(currentUser.uid),
+                    [`members.${currentUser.uid}`]: {
+                        uid: currentUser.uid,
+                        name: memberInfo.name,
+                        colorId: memberInfo.colorId
+                    }
+                });
+
+                closeModal('list-modal');
+                selectList(matchedList.id);
+                showToast(`Vous avez rejoint "${matchedList.name}" !`);
+            } catch (err) {
+                console.error("Erreur pour rejoindre la liste:", err);
+                showToast("Impossible de rejoindre cette liste", "error");
+            }
+        });
+
+        function renderListsSidebar() {
+            const container = document.getElementById('lists-nav');
+            if (allLists.length === 0) {
+                container.innerHTML = `<p class="text-xs text-slate-400 px-2 py-3">Aucune liste active.</p>`;
+                return;
+            }
+
+            container.innerHTML = allLists.map(list => {
+                const isActive = list.id === activeListId;
+                const memberCount = list.memberIds ? list.memberIds.length : 1;
+                return `
+                    <button onclick="selectList('${list.id}')"
+                        class="shrink-0 lg:w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left transition ${isActive
+                            ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
+                            : 'bg-slate-50 lg:bg-transparent hover:bg-slate-100 text-slate-700'}">
+                        <span class="text-lg">${escapeHtml(list.icon || '🛒')}</span>
+                        <div class="min-w-0 flex-1">
+                            <p class="text-sm font-semibold truncate">${escapeHtml(list.name)}</p>
+                            <p class="text-[11px] ${isActive ? 'text-emerald-100' : 'text-slate-400'}">
+                                ${memberCount} ${memberCount > 1 ? 'membres' : 'membre'}
+                            </p>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        window.selectList = function(listId) {
+            activeListId = listId;
+            currentFilter = 'all';
+            renderListsSidebar();
+            subscribeToListItems(listId);
+            renderActiveWorkspace();
+        };
+
+        // ==========================================
+        // 6. ITEMS MANAGEMENT & REAL-TIME SYNC
+        // ==========================================
+        function subscribeToListItems(listId) {
+            if (!currentUser || !listId) return;
+            if (unsubscribeItems) unsubscribeItems();
+
+            const itemsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_items');
+            unsubscribeItems = onSnapshot(itemsCol, (snapshot) => {
+                const listItems = [];
+                snapshot.forEach(docSnap => {
+                    const data = docSnap.data();
+                    if (data.listId === listId) {
+                        listItems.push({ id: docSnap.id, ...data });
+                    }
+                });
+
+                listItems.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                activeItems = listItems;
+                renderActiveWorkspace();
+            }, (error) => {
+                console.error("Erreur synchronisation articles:", error);
+            });
+        }
+
+        document.getElementById('add-item-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!currentUser || !activeListId) return;
+
+            const nameInput = document.getElementById('item-name-input');
+            const qtyInput = document.getElementById('item-qty-input');
+            const catSelect = document.getElementById('item-category-select');
+            const assigneeSelect = document.getElementById('item-assignee-select');
+
+            const name = nameInput.value.trim();
+            if (!name) return;
+
+            try {
+                const itemsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_items');
+                await addDoc(itemsCol, {
+                    listId: activeListId,
+                    name: name,
+                    qty: qtyInput.value.trim(),
+                    category: catSelect.value,
+                    assignedTo: assigneeSelect.value || '',
+                    checked: false,
+                    checkedBy: null,
+                    checkedAt: null,
+                    createdBy: currentUser.uid,
+                    createdAt: Date.now()
+                });
+
+                nameInput.value = '';
+                qtyInput.value = '';
+                nameInput.focus();
+            } catch (err) {
+                console.error("Erreur ajout article:", err);
+                showToast("Erreur lors de l'ajout", "error");
+            }
+        });
+
+        window.toggleItemCheck = async function(itemId, currentChecked) {
+            if (!currentUser) return;
+            const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_items', itemId);
+            const newChecked = !currentChecked;
+
+            try {
+                await updateDoc(itemRef, {
+                    checked: newChecked,
+                    checkedBy: newChecked ? currentUser.uid : null,
+                    checkedAt: newChecked ? Date.now() : null
+                });
+            } catch (err) {
+                console.error("Erreur validation article:", err);
+                showToast("Impossible de mettre à jour l'article", "error");
+            }
+        };
+
+        window.deleteItem = async function(itemId) {
+            if (!currentUser) return;
+            try {
+                const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_items', itemId);
+                await deleteDoc(itemRef);
+            } catch (err) {
+                console.error("Erreur suppression article:", err);
+            }
+        };
+
+        // Quick Reassign Modal
+        window.openReassignModal = function(itemId) {
+            const list = allLists.find(l => l.id === activeListId);
+            const item = activeItems.find(i => i.id === itemId);
+            if (!list || !item) return;
+
+            document.getElementById('reassign-item-label').textContent = item.name;
+            const members = Object.values(list.members || {});
+            const optionsEl = document.getElementById('reassign-options');
+
+            let html = `
+                <button onclick="assignItemTo('${item.id}', '')"
+                    class="w-full flex items-center justify-between p-2.5 rounded-xl text-sm transition ${!item.assignedTo ? 'bg-slate-100 font-semibold text-slate-900' : 'hover:bg-slate-50 text-slate-600'}">
+                    <span class="flex items-center gap-2.5">
+                        <span class="w-7 h-7 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center text-xs">?</span>
+                        <span>Non assigné</span>
+                    </span>
+                    ${!item.assignedTo ? '<i data-lucide="check" class="w-4 h-4 text-emerald-600"></i>' : ''}
+                </button>
+            `;
+
+            html += members.map(m => {
+                const c = getColorObj(m.colorId);
+                const isSelected = item.assignedTo === m.uid;
+                const isMe = m.uid === currentUser.uid;
+                return `
+                    <button onclick="assignItemTo('${item.id}', '${m.uid}')"
+                        class="w-full flex items-center justify-between p-2.5 rounded-xl text-sm transition ${isSelected ? 'bg-emerald-50 font-semibold text-emerald-950' : 'hover:bg-slate-50 text-slate-700'}">
+                        <span class="flex items-center gap-2.5">
+                            <span class="w-7 h-7 rounded-full text-white flex items-center justify-center text-xs font-bold" style="background-color: ${c.bg}">
+                                ${getInitials(m.name)}
+                            </span>
+                            <span>${escapeHtml(m.name)} ${isMe ? '(Moi)' : ''}</span>
+                        </span>
+                        ${isSelected ? '<i data-lucide="check" class="w-4 h-4 text-emerald-600"></i>' : ''}
+                    </button>
+                `;
+            }).join('');
+
+            optionsEl.innerHTML = html;
+            lucide.createIcons({ nodes: [optionsEl] });
+            openModal('reassign-modal');
+        };
+
+        window.assignItemTo = async function(itemId, memberUid) {
+            if (!currentUser) return;
+            closeModal('reassign-modal');
+            try {
+                const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_items', itemId);
+                await updateDoc(itemRef, { assignedTo: memberUid });
+            } catch (err) {
+                console.error("Erreur réattribution:", err);
+                showToast("Erreur lors de l'attribution", "error");
+            }
+        };
+
+        // ==========================================
+        // 7. SHARE & DELETE ACTIONS
+        // ==========================================
+        window.openShareModal = function() {
+            const list = allLists.find(l => l.id === activeListId);
+            if (!list) return;
+
+            document.getElementById('share-modal-list-name').textContent = `${list.icon || '🛒'} ${list.name}`;
+            document.getElementById('share-invite-code').textContent = list.inviteCode;
+
+            const members = Object.values(list.members || {});
+            document.getElementById('share-members-count').textContent = members.length;
+
+            const container = document.getElementById('share-members-list');
+            container.innerHTML = members.map(m => {
+                const c = getColorObj(m.colorId);
+                const isCreator = m.uid === list.createdBy;
+                const isMe = m.uid === currentUser.uid;
+                return `
+                    <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                        <div class="flex items-center gap-3">
+                            <span class="w-9 h-9 rounded-full text-white flex items-center justify-center text-xs font-bold shadow-2xs" style="background-color: ${c.bg}">
+                                ${getInitials(m.name)}
+                            </span>
+                            <div>
+                                <p class="text-sm font-semibold text-slate-800">
+                                    ${escapeHtml(m.name)} ${isMe ? '<span class="text-xs font-normal text-slate-400">(Vous)</span>' : ''}
+                                </p>
+                                <p class="text-[11px] text-slate-400">${isCreator ? 'Créateur de la liste' : 'Membre collaborateur'}</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            openModal('share-modal');
+        };
+
+        window.copyInviteCode = function() {
+            const code = document.getElementById('share-invite-code').textContent;
+            const tempInput = document.createElement('input');
+            tempInput.value = code;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            showToast(`Code ${code} copié dans le presse-papier !`);
+        };
+
+        window.confirmClearChecked = function() {
+            const checkedItems = activeItems.filter(i => i.checked);
+            if (checkedItems.length === 0) return;
+
+            document.getElementById('confirm-title').textContent = "Nettoyer les articles validés ?";
+            document.getElementById('confirm-message').textContent = `${checkedItems.length} article(s) déjà récupéré(s) seront définitivement retirés de la liste.`;
+            const btn = document.getElementById('confirm-action-btn');
+            btn.onclick = async () => {
+                closeModal('confirm-modal');
+                for (const item of checkedItems) {
+                    await deleteItem(item.id);
+                }
+                showToast("Articles validés nettoyés !");
+            };
+            openModal('confirm-modal');
+        };
+
+        window.confirmDeleteList = function() {
+            const list = allLists.find(l => l.id === activeListId);
+            if (!list) return;
+
+            const isCreator = list.createdBy === currentUser.uid;
+            document.getElementById('confirm-title').textContent = isCreator ? "Supprimer cette liste ?" : "Quitter cette liste ?";
+            document.getElementById('confirm-message').textContent = isCreator
+                ? `La liste "${list.name}" et tous ses articles seront supprimés pour tous les membres.`
+                : `Vous n'aurez plus accès à la liste "${list.name}" (vous pourrez la rejoindre à nouveau avec le code).`;
+
+            const btn = document.getElementById('confirm-action-btn');
+            btn.onclick = async () => {
+                closeModal('confirm-modal');
+                try {
+                    const listRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_lists', list.id);
+                    if (isCreator) {
+                        for (const item of activeItems) {
+                            await deleteItem(item.id);
+                        }
+                        await deleteDoc(listRef);
+                        showToast("Liste supprimée");
+                    } else {
+                        await updateDoc(listRef, {
+                            memberIds: arrayRemove(currentUser.uid)
+                        });
+                        showToast("Vous avez quitté la liste");
+                    }
+                } catch (err) {
+                    console.error("Erreur suppression/départ liste:", err);
+                    showToast("Une erreur est survenue", "error");
+                }
+            };
+            openModal('confirm-modal');
+        };
+
+        // ==========================================
+        // 8. WORKSPACE RENDERING
+        // ==========================================
+        function renderActiveWorkspace() {
+            const emptyState = document.getElementById('empty-workspace');
+            const activeWorkspace = document.getElementById('active-workspace');
+
+            const list = allLists.find(l => l.id === activeListId);
+            if (!list) {
+                emptyState.classList.remove('hidden');
+                activeWorkspace.classList.add('hidden');
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            activeWorkspace.classList.remove('hidden');
+
+            // 1. Header Info
+            document.getElementById('active-list-icon').textContent = list.icon || '🛒';
+            document.getElementById('active-list-title').textContent = list.name;
+            document.getElementById('active-list-code').textContent = list.inviteCode;
+
+            const membersMap = list.members || {};
+            const membersList = Object.values(membersMap);
+
+            document.getElementById('active-members-label').textContent =
+                `${membersList.length} ${membersList.length > 1 ? 'membres' : 'membre'}`;
+
+            document.getElementById('active-members-avatars').innerHTML = membersList.map(m => {
+                const c = getColorObj(m.colorId);
+                return `
+                    <span title="${escapeHtml(m.name)}"
+                        class="inline-flex items-center justify-center w-7 h-7 rounded-full ring-2 ring-white text-[11px] font-bold text-white"
+                        style="background-color: ${c.bg}">
+                        ${getInitials(m.name)}
+                    </span>
+                `;
+            }).join('');
+
+            // 2. Update Assignee Select Dropdown (preserve current selection if valid)
+            const assigneeSelect = document.getElementById('item-assignee-select');
+            const prevAssignee = assigneeSelect.value;
+            assigneeSelect.innerHTML = `<option value="">👤 Non assigné</option>` + membersList.map(m => {
+                const isMe = m.uid === currentUser.uid;
+                return `<option value="${m.uid}">🎯 ${escapeHtml(m.name)}${isMe ? ' (Moi)' : ''}</option>`;
+            }).join('');
+            if ([...assigneeSelect.options].some(o => o.value === prevAssignee)) {
+                assigneeSelect.value = prevAssignee;
+            }
+
+            // 3. Progress Bar & Member Stats
+            const totalCount = activeItems.length;
+            const checkedCount = activeItems.filter(i => i.checked).length;
+            const pct = totalCount === 0 ? 0 : Math.round((checkedCount / totalCount) * 100);
+
+            document.getElementById('progress-text').textContent = `${checkedCount} / ${totalCount} article${totalCount > 1 ? 's' : ''} récupéré${checkedCount > 1 ? 's' : ''}`;
+            document.getElementById('progress-percent').textContent = `${pct}%`;
+            document.getElementById('progress-bar').style.width = `${pct}%`;
+
+            // Member breakdown badges
+            const statsStrip = document.getElementById('member-stats-strip');
+            statsStrip.innerHTML = membersList.map(m => {
+                const mItems = activeItems.filter(i => i.assignedTo === m.uid);
+                const mRemaining = mItems.filter(i => !i.checked).length;
+                const c = getColorObj(m.colorId);
+                return `
+                    <button onclick="setFilter('member:${m.uid}')"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition ${currentFilter === 'member:' + m.uid ? 'ring-2 ring-slate-900/20' : ''}"
+                        style="background-color: ${c.light}; color: ${c.text}; border-color: transparent;">
+                        <span class="w-2 h-2 rounded-full" style="background-color: ${c.bg}"></span>
+                        <span>${escapeHtml(m.name)} :</span>
+                        <span class="font-bold">${mRemaining} à prendre</span>
+                    </button>
+                `;
+            }).join('');
+
+            // 4. Filter Pills
+            renderFilterPills(membersList);
+
+            // 5. Filter & Render Items
+            let filtered = activeItems;
+            if (currentFilter === 'mine') {
+                filtered = activeItems.filter(i => i.assignedTo === currentUser.uid);
+            } else if (currentFilter === 'unassigned') {
+                filtered = activeItems.filter(i => !i.assignedTo);
+            } else if (currentFilter.startsWith('member:')) {
+                const targetUid = currentFilter.split(':')[1];
+                filtered = activeItems.filter(i => i.assignedTo === targetUid);
+            }
+
+            const pendingItems = filtered.filter(i => !i.checked);
+            const checkedItems = filtered.filter(i => i.checked);
+
+            // Show/hide clear checked button
+            const clearBtn = document.getElementById('clear-checked-btn');
+            if (activeItems.some(i => i.checked)) {
+                clearBtn.classList.remove('hidden');
+            } else {
+                clearBtn.classList.add('hidden');
+            }
+
+            renderPendingItems(pendingItems, membersMap);
+            renderCheckedItems(checkedItems, membersMap);
+
+            const emptyItemsEl = document.getElementById('empty-items-state');
+            if (pendingItems.length === 0 && checkedItems.length === 0) {
+                emptyItemsEl.classList.remove('hidden');
+            } else {
+                emptyItemsEl.classList.add('hidden');
+            }
+
+            lucide.createIcons();
+        }
+
+        function renderFilterPills(membersList) {
+            const myPending = activeItems.filter(i => !i.checked && i.assignedTo === currentUser.uid).length;
+            const unassignedPending = activeItems.filter(i => !i.checked && !i.assignedTo).length;
+
+            const pills = [
+                { id: 'all', label: `Tous (${activeItems.length})` },
+                { id: 'mine', label: `Mes articles (${myPending})` },
+                { id: 'unassigned', label: `Non assignés (${unassignedPending})` }
+            ];
+
+            const container = document.getElementById('filter-pills');
+            container.innerHTML = pills.map(p => {
+                const active = currentFilter === p.id;
+                return `
+                    <button onclick="setFilter('${p.id}')"
+                        class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${active
+                            ? 'bg-slate-900 text-white shadow-2xs'
+                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'}">
+                        ${p.label}
+                    </button>
+                `;
+            }).join('');
+        }
+
+        window.setFilter = function(filterId) {
+            currentFilter = currentFilter === filterId && filterId !== 'all' ? 'all' : filterId;
+            renderActiveWorkspace();
+        };
+
+        function renderPendingItems(items, membersMap) {
+            const container = document.getElementById('items-pending-container');
+            if (items.length === 0) {
+                container.innerHTML = '';
+                return;
+            }
+
+            // Group by category
+            const grouped = {};
+            for (const item of items) {
+                const catKey = CATEGORIES[item.category] ? item.category : 'autre';
+                if (!grouped[catKey]) grouped[catKey] = [];
+                grouped[catKey].push(item);
+            }
+
+            const sortedCatKeys = Object.keys(grouped).sort((a, b) => CATEGORIES[a].order - CATEGORIES[b].order);
+
+            container.innerHTML = sortedCatKeys.map(catKey => {
+                const cat = CATEGORIES[catKey];
+                const catItems = grouped[catKey];
+
+                return `
+                    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+                        <div class="px-4 py-2.5 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between">
+                            <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                                <span>${cat.emoji}</span>
+                                <span>${cat.label}</span>
+                            </span>
+                            <span class="text-xs font-semibold text-slate-400">${catItems.length}</span>
+                        </div>
+                        <div class="divide-y divide-slate-100">
+                            ${catItems.map(item => renderItemRow(item, membersMap, false)).join('')}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderCheckedItems(items, membersMap) {
+            const section = document.getElementById('items-checked-section');
+            const container = document.getElementById('items-checked-container');
+            const countEl = document.getElementById('checked-count');
+
+            if (items.length === 0) {
+                section.classList.add('hidden');
+                return;
+            }
+
+            section.classList.remove('hidden');
+            countEl.textContent = items.length;
+            container.innerHTML = `
+                <div class="bg-white/70 rounded-2xl border border-slate-200/70 divide-y divide-slate-100 overflow-hidden">
+                    ${items.map(item => renderItemRow(item, membersMap, true)).join('')}
+                </div>
+            `;
+        }
+
+        function renderItemRow(item, membersMap, isChecked) {
+            const assignee = item.assignedTo ? membersMap[item.assignedTo] : null;
+            const checker = item.checkedBy ? membersMap[item.checkedBy] : null;
+
+            let assigneeBadgeHtml = '';
+            if (assignee) {
+                const c = getColorObj(assignee.colorId);
+                const isMe = assignee.uid === currentUser.uid;
+                assigneeBadgeHtml = `
+                    <button type="button" onclick="openReassignModal('${item.id}')" title="Cliquer pour changer la personne assignée"
+                        class="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full text-xs font-semibold transition hover:opacity-85 shrink-0"
+                        style="background-color: ${c.light}; color: ${c.text};">
+                        <span class="w-4 h-4 rounded-full text-white flex items-center justify-center text-[9px] font-bold" style="background-color: ${c.bg}">
+                            ${getInitials(assignee.name)}
+                        </span>
+                        <span>${escapeHtml(assignee.name)}${isMe ? ' (Moi)' : ''}</span>
+                    </button>
+                `;
+            } else {
+                assigneeBadgeHtml = `
+                    <button type="button" onclick="openReassignModal('${item.id}')" title="Attribuer à quelqu'un"
+                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-500 transition shrink-0">
+                        <i data-lucide="user-plus" class="w-3 h-3"></i>
+                        <span>Assigner</span>
+                    </button>
+                `;
+            }
+
+            return `
+                <div class="group flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50/80 transition">
+                    <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                        <!-- Custom Checkbox -->
+                        <button type="button" onclick="toggleItemCheck('${item.id}', ${isChecked})"
+                            aria-label="${isChecked ? 'Marquer comme non récupéré' : 'Valider cet article'}"
+                            class="checkbox-pop w-6 h-6 rounded-lg flex items-center justify-center border-2 transition shrink-0 ${isChecked
+                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                : 'border-slate-300 hover:border-emerald-500 bg-white'}">
+                            ${isChecked ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
+                        </button>
+
+                        <!-- Product Text & Details -->
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-sm font-semibold ${isChecked ? 'line-through text-slate-400' : 'text-slate-800'}">
+                                    ${escapeHtml(item.name)}
+                                </span>
+                                ${item.qty ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">${escapeHtml(item.qty)}</span>` : ''}
+                            </div>
+                            ${isChecked && checker ? `
+                                <p class="text-[11px] text-emerald-600 font-medium mt-0.5">
+                                    ✓ Récupéré par ${escapeHtml(checker.name)}
+                                </p>
+                            ` : ''}
+                        </div>
+                    </div>
+
+                    <!-- Right side: Assignee Badge & Delete -->
+                    <div class="flex items-center gap-2 shrink-0">
+                        ${assigneeBadgeHtml}
+                        <button type="button" onclick="deleteItem('${item.id}')" title="Supprimer l'article"
+                            class="p-1.5 text-slate-300 hover:text-rose-500 rounded-lg opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Start Application
+        lucide.createIcons();
+        initAuth();
+    </script>
+</body>
+</html>
