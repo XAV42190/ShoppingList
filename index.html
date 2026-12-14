@@ -804,6 +804,7 @@
         var cloudListUnsubscribers = {};
         var isApplyingRemoteUpdate = false;
         var pendingJoinedCodes = {};
+        var pendingMemberBroadcastLists = {};
 
         function setCloudIndicator(status) {
             var dot = document.getElementById('cloud-sync-dot');
@@ -879,6 +880,108 @@
             };
         }
 
+        function buildGuestPresencePatch(listId) {
+            var targetList = null;
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].id === listId) { targetList = appState.lists[i]; break; }
+            }
+            if (!targetList) return null;
+            var activeUser = getActiveUser();
+            if (!activeUser) return null;
+
+            if (targetList.memberIds.indexOf(activeUser.id) === -1) {
+                targetList.memberIds.push(activeUser.id);
+            }
+
+            var memberMap = {};
+            var listMembers = appState.users.filter(function(u) {
+                return targetList.memberIds.indexOf(u.id) !== -1;
+            });
+            for (var j = 0; j < listMembers.length; j++) {
+                memberMap[listMembers[j].id] = {
+                    id: listMembers[j].id,
+                    name: listMembers[j].name,
+                    colorId: listMembers[j].colorId || 'blue'
+                };
+            }
+
+            return {
+                code: targetList.code.toUpperCase(),
+                memberIds: targetList.memberIds.slice(),
+                members: listMembers,
+                memberDirectory: memberMap,
+                updatedAt: Date.now()
+            };
+        }
+
+        function announceGuestPresenceToCloud(listId) {
+            if (!listId) return;
+            pendingMemberBroadcastLists[listId] = true;
+
+            var doAnnounce = function() {
+                if (!cloudReady || !cloudDb) return;
+                var targetList = null;
+                for (var i = 0; i < appState.lists.length; i++) {
+                    if (appState.lists[i].id === listId) { targetList = appState.lists[i]; break; }
+                }
+                if (!targetList) return;
+
+                var docRef = getCloudDocRef(targetList.code);
+                if (!docRef) return;
+
+                var activeUser = getActiveUser();
+                if (!activeUser) return;
+
+                // Read latest doc first so we merge our user cleanly without touching owner's items
+                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                    if (snap && snap.exists()) {
+                        var remote = snap.data() || {};
+                        var remoteIds = Array.isArray(remote.list && remote.list.memberIds) ? remote.list.memberIds.slice() : [];
+                        var remoteMembers = Array.isArray(remote.members) ? remote.members.slice() : [];
+
+                        if (remoteIds.indexOf(activeUser.id) === -1) {
+                            remoteIds.push(activeUser.id);
+                        }
+
+                        var foundMember = false;
+                        for (var k = 0; k < remoteMembers.length; k++) {
+                            if (remoteMembers[k] && remoteMembers[k].id === activeUser.id) {
+                                remoteMembers[k] = { id: activeUser.id, name: activeUser.name, colorId: activeUser.colorId || 'blue' };
+                                foundMember = true;
+                                break;
+                            }
+                        }
+                        if (!foundMember) {
+                            remoteMembers.push({ id: activeUser.id, name: activeUser.name, colorId: activeUser.colorId || 'blue' });
+                        }
+
+                        var updatedListObj = Object.assign({}, remote.list || {}, {
+                            memberIds: remoteIds
+                        });
+
+                        return cloudDb.fs.setDoc(docRef, {
+                            list: updatedListObj,
+                            members: remoteMembers,
+                            updatedAt: Date.now()
+                        }, { merge: true }).then(function() {
+                            delete pendingMemberBroadcastLists[listId];
+                        });
+                    } else {
+                        pushListToCloud(listId);
+                        delete pendingMemberBroadcastLists[listId];
+                    }
+                }).catch(function() {});
+            };
+
+            if (cloudReady) {
+                doAnnounce();
+            } else {
+                initBackgroundCloudSync().then(function(ok) {
+                    if (ok) doAnnounce();
+                });
+            }
+        }
+
         function mergeRemoteListPayload(payload, switchToIt) {
             if (!payload || !payload.list || !payload.code) return null;
             isApplyingRemoteUpdate = true;
@@ -891,6 +994,13 @@
 
                 // 1. Merge remote members into local users catalog (so owner sees guests & guests see owner)
                 var remoteMembers = Array.isArray(payload.members) ? payload.members : [];
+                if (payload.memberDirectory && typeof payload.memberDirectory === 'object') {
+                    Object.keys(payload.memberDirectory).forEach(function(k) {
+                        var dirUser = payload.memberDirectory[k];
+                        if (dirUser && dirUser.id) remoteMembers.push(dirUser);
+                    });
+                }
+
                 for (var m = 0; m < remoteMembers.length; m++) {
                     var rm = remoteMembers[m];
                     if (!rm || !rm.id) continue;
@@ -928,6 +1038,12 @@
                 }
                 if (activeUser && mergedMemberIds.indexOf(activeUser.id) === -1) {
                     mergedMemberIds.push(activeUser.id);
+                    guestWasAdded = true;
+                }
+
+                // Also check if remote payload didn't yet contain activeUser.id
+                var remoteHadMe = activeUser && Array.isArray(payload.list.memberIds) && payload.list.memberIds.indexOf(activeUser.id) !== -1;
+                if (activeUser && !remoteHadMe) {
                     guestWasAdded = true;
                 }
 
@@ -984,9 +1100,9 @@
                 isApplyingRemoteUpdate = false;
             }
 
-            // If this guest just joined and wasn't in the member list yet, push their profile back so the owner sees them immediately
-            if (guestWasAdded && targetListId && cloudReady) {
-                pushListToCloud(targetListId);
+            // Always announce guest presence back to the shared cloud document (even if cloud finishes booting slightly later)
+            if (guestWasAdded && targetListId) {
+                announceGuestPresenceToCloud(targetListId);
             }
             return getActiveList();
         }
@@ -1034,6 +1150,10 @@
                         setCloudIndicator('online');
                         // Subscribe first so we never overwrite a newly joined remote list before reading it
                         subscribeToAllKnownLists();
+                        // Flush any guest presence announcements queued while connecting
+                        Object.keys(pendingMemberBroadcastLists).forEach(function(lid) {
+                            announceGuestPresenceToCloud(lid);
+                        });
                         syncAllLocalListsToCloud();
                         resolve(true);
                     }).catch(function() {
@@ -1072,7 +1192,7 @@
             var docRef = getCloudDocRef(payload.code);
             if (!docRef) return;
             setCloudIndicator('syncing');
-            cloudDb.fs.setDoc(docRef, payload).then(function() {
+            cloudDb.fs.setDoc(docRef, payload, { merge: true }).then(function() {
                 setCloudIndicator('online');
             }).catch(function() {
                 setCloudIndicator('local');
@@ -1518,6 +1638,9 @@
             activeUser.colorId = selectedActiveProfileColor;
             renderAccountMembersList();
             commitState();
+            if (appState.activeListId) {
+                announceGuestPresenceToCloud(appState.activeListId);
+            }
             showToast('Profil mis à jour : ' + newName);
         });
 
@@ -1874,10 +1997,8 @@
                     delete pendingJoinedCodes[code];
                     var syncedList = mergeRemoteListPayload(remoteData, true);
                     if (syncedList) {
-                        if (cloudReady) {
-                            pushListToCloud(syncedList.id);
-                            subscribeToListCode(syncedList.code);
-                        }
+                        announceGuestPresenceToCloud(syncedList.id);
+                        subscribeToListCode(syncedList.code);
                         closeModal('list-modal');
                         var itemCount = Array.isArray(remoteData.items) ? remoteData.items.length : 0;
                         showToast('Liste "' + syncedList.name + '" récupérée (' + itemCount + ' article' + (itemCount > 1 ? 's' : '') + ') !');
