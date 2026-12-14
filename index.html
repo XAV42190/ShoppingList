@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
     <title>PanierPartagé — Listes de Courses Collaboratives</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -672,6 +673,9 @@
         if (!Array.isArray(appState.lists)) appState.lists = [];
         if (!Array.isArray(appState.items)) appState.items = [];
         if (!appState.deletedCodes || typeof appState.deletedCodes !== 'object') appState.deletedCodes = {};
+        if (!appState.activeUserId || !appState.users.some(function(u) { return u.id === appState.activeUserId; })) {
+            appState.activeUserId = appState.users[0].id;
+        }
 
         // Transient UI State
         var formCategory = 'fruits';
@@ -697,6 +701,11 @@
         var mqttClient = null;
         var mqttConnected = false;
         var mqttSubscribedCodes = {};
+        var mqttBrokerIndex = 0;
+        var MQTT_BROKERS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt'
+        ];
         var MQTT_TOPIC_PREFIX = 'panierpartage_xav42190_v1';
         var cloudListUnsubscribers = {};
         var cloudGuestUnsubscribers = {};
@@ -1053,7 +1062,6 @@
             };
             pendingGuestAnnouncements[cleanCode] = guestRecord;
 
-            // Publish retained guest presence over MQTT WebSocket relay (works on GitHub Pages / mobile / PC)
             if (mqttClient && mqttConnected) {
                 try {
                     var guestTopic = MQTT_TOPIC_PREFIX + '/guests/' + cleanCode + '/' + activeUser.id;
@@ -1105,7 +1113,6 @@
                 } catch (e) {}
             }
 
-            // Publish retained list snapshot over MQTT WebSocket relay (cross-device live sync)
             if (mqttClient && mqttConnected) {
                 try {
                     var listTopic = MQTT_TOPIC_PREFIX + '/lists/' + codeUpper;
@@ -1206,6 +1213,9 @@
         function startRealtimeHeartbeat() {
             if (heartbeatIntervalId) return;
             heartbeatIntervalId = setInterval(function() {
+                if (!mqttClient && typeof window.mqtt !== 'undefined') {
+                    initMqttRelay();
+                }
                 for (var i = 0; i < appState.lists.length; i++) {
                     var lst = appState.lists[i];
                     var cUpper = lst.code.toUpperCase();
@@ -1218,18 +1228,23 @@
                     }
                 }
                 pollAllActiveListsFromCloud();
-            }, 4000);
+            }, 3500);
         }
 
         function initMqttRelay() {
             if (mqttClient) return;
+            if (typeof window.mqtt === 'undefined' || !window.mqtt.connect) {
+                setTimeout(initMqttRelay, 400);
+                return;
+            }
             try {
+                var brokerUrl = MQTT_BROKERS[mqttBrokerIndex % MQTT_BROKERS.length];
                 var clientId = 'pp_' + DEVICE_ID + '_' + Math.random().toString(36).substring(2, 6);
-                mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+                mqttClient = window.mqtt.connect(brokerUrl, {
                     clientId: clientId,
                     clean: true,
-                    connectTimeout: 8000,
-                    reconnectPeriod: 3000
+                    connectTimeout: 7000,
+                    reconnectPeriod: 2500
                 });
 
                 mqttClient.on('connect', function() {
@@ -1311,11 +1326,22 @@
                     } catch (eMsg) {}
                 });
 
+                mqttClient.on('error', function() {
+                    if (!mqttConnected) {
+                        try { mqttClient.end(true); } catch (eEnd) {}
+                        mqttClient = null;
+                        mqttBrokerIndex++;
+                        setTimeout(initMqttRelay, 1500);
+                    }
+                });
+
                 mqttClient.on('offline', function() {
                     mqttConnected = false;
                     if (!cloudReady) setCloudIndicator('syncing');
                 });
-            } catch (eInitMqtt) {}
+            } catch (eInitMqtt) {
+                mqttClient = null;
+            }
         }
 
         function initBackgroundCloudSync() {
@@ -1425,4 +1451,1449 @@
                 }
             }
         }
-// ... existing code ... -->
+
+        window.forceSyncCurrentList = function() {
+            var activeList = getActiveList();
+            if (!activeList) {
+                showToast('Aucune liste active à synchroniser');
+                return;
+            }
+            var cUpper = activeList.code.toUpperCase();
+            showToast('🔄 Synchronisation de ' + cUpper + '...');
+
+            if (!mqttClient) {
+                initMqttRelay();
+            } else {
+                mqttSubscribedCodes[cUpper] = false;
+                subscribeMqttTopicsForCode(cUpper);
+            }
+
+            if (isCurrentUserListAdmin(activeList)) {
+                pushListToCloud(activeList.id);
+            } else {
+                announceGuestPresence(cUpper);
+                if (mqttClient && mqttConnected) {
+                    try {
+                        mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + cUpper, JSON.stringify({
+                            type: 'REQUEST_LIST_BY_CODE',
+                            code: cUpper,
+                            senderDevice: DEVICE_ID
+                        }), { qos: 1 });
+                    } catch (e) {}
+                }
+            }
+
+            if (syncChannel) {
+                try {
+                    syncChannel.postMessage({
+                        type: 'REQUEST_LIST_BY_CODE',
+                        code: cUpper,
+                        senderTab: TAB_INSTANCE_ID
+                    });
+                } catch (e) {}
+            }
+
+            initBackgroundCloudSync().then(function(ok) {
+                if (!ok) return;
+                subscribeToListCode(cUpper);
+                var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cUpper);
+                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                    if (snap && snap.exists()) {
+                        var data = snap.data();
+                        if (data && data.deleted === true) {
+                            removeDeletedSharedListLocally(cUpper, activeList.id);
+                        } else if (data) {
+                            mergeRemoteListPayload(data, false);
+                            showToast('Liste "' + (data.listName || (data.list && data.list.name) || cUpper) + '" à jour !');
+                        }
+                    } else if (isCurrentUserListAdmin(activeList)) {
+                        pushListToCloud(activeList.id);
+                        showToast('Liste publiée pour les invités !');
+                    }
+                }).catch(function() {});
+            });
+        };
+
+        // 7. Toast & Modal Helpers
+        var toastTimer = null;
+        function showToast(msg, isAlert) {
+            var banner = document.getElementById('toast-banner');
+            var content = document.getElementById('toast-content');
+            if (!banner || !content) return;
+            content.textContent = msg;
+            content.className = 'px-4 py-2.5 rounded-2xl text-xs font-bold shadow-lg max-w-[90vw] text-center ' +
+                (isAlert ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white');
+            banner.classList.remove('opacity-0', 'translate-y-2');
+            banner.classList.add('opacity-100', 'translate-y-0');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(function() {
+                banner.classList.remove('opacity-100', 'translate-y-0');
+                banner.classList.add('opacity-0', 'translate-y-2');
+            }, 2800);
+        }
+
+        function openModal(id) {
+            var el = document.getElementById(id);
+            if (el) el.classList.remove('hidden');
+        }
+
+        function closeModal(id) {
+            var el = document.getElementById(id);
+            if (el) el.classList.add('hidden');
+        }
+
+        function showConfirmDialog(title, message, onConfirmCallback, okLabel) {
+            document.getElementById('confirm-modal-title').textContent = title;
+            document.getElementById('confirm-modal-msg').textContent = message;
+            var okBtn = document.getElementById('confirm-modal-ok');
+            okBtn.textContent = okLabel || 'Confirmer';
+            okBtn.onclick = function() {
+                closeModal('confirm-modal');
+                if (typeof onConfirmCallback === 'function') onConfirmCallback();
+            };
+            openModal('confirm-modal');
+        }
+
+        // 8. Voice Dictation Engine
+        var recognitionInstance = null;
+        var isVoiceListening = false;
+        var pendingMultiVoiceItems = [];
+
+        function toggleVoiceDictation() {
+            if (isVoiceListening) stopVoiceDictation();
+            else startVoiceDictation();
+        }
+
+        function startVoiceDictation() {
+            var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) {
+                showToast('Dictée vocale non prise en charge sur ce navigateur.', true);
+                return;
+            }
+            try {
+                recognitionInstance = new SpeechRec();
+                recognitionInstance.lang = 'fr-FR';
+                recognitionInstance.interimResults = true;
+                recognitionInstance.maxAlternatives = 1;
+
+                isVoiceListening = true;
+                var btn = document.getElementById('voice-dictate-btn');
+                var banner = document.getElementById('voice-status-banner');
+                var preview = document.getElementById('voice-transcript-preview');
+                if (btn) {
+                    btn.classList.add('mic-listening', 'bg-rose-500', 'text-white', 'border-rose-500');
+                    btn.classList.remove('bg-white', 'text-slate-600');
+                }
+                if (banner) banner.classList.remove('hidden');
+                if (preview) preview.textContent = 'Parlez maintenant (ex. « 500 g de poulet »)...';
+
+                var finalTranscript = '';
+                recognitionInstance.onresult = function(event) {
+                    var interim = '';
+                    for (var i = event.resultIndex; i < event.results.length; i++) {
+                        var t = event.results[i][0].transcript;
+                        if (event.results[i].isFinal) finalTranscript += t;
+                        else interim += t;
+                    }
+                    var displayTxt = (finalTranscript || interim).trim();
+                    if (preview && displayTxt) preview.textContent = '« ' + displayTxt + ' »';
+                };
+
+                recognitionInstance.onerror = function(evt) {
+                    stopVoiceDictation();
+                    if (evt && evt.error === 'not-allowed') {
+                        showToast('Accès au micro refusé. Autorisez le micro dans votre navigateur.', true);
+                    } else if (evt && evt.error !== 'aborted') {
+                        showToast('Aucune voix détectée, réessayez.', true);
+                    }
+                };
+
+                recognitionInstance.onend = function() {
+                    var spoken = finalTranscript.trim();
+                    stopVoiceDictation();
+                    if (spoken) handleVoiceResult(spoken);
+                };
+
+                recognitionInstance.start();
+            } catch (e) {
+                stopVoiceDictation();
+                showToast('Impossible de démarrer le micro.', true);
+            }
+        }
+
+        function stopVoiceDictation() {
+            isVoiceListening = false;
+            var btn = document.getElementById('voice-dictate-btn');
+            var banner = document.getElementById('voice-status-banner');
+            if (btn) {
+                btn.classList.remove('mic-listening', 'bg-rose-500', 'text-white', 'border-rose-500');
+                btn.classList.add('bg-white', 'text-slate-600');
+            }
+            if (banner) banner.classList.add('hidden');
+            if (recognitionInstance) {
+                try { recognitionInstance.stop(); } catch (e) {}
+                recognitionInstance = null;
+            }
+        }
+
+        function handleVoiceResult(spokenText) {
+            var parsedList = parseSpokenTranscript(spokenText);
+            if (!parsedList || parsedList.length === 0) {
+                document.getElementById('item-name-input').value = spokenText;
+                return;
+            }
+            if (parsedList.length === 1) {
+                var single = parsedList[0];
+                document.getElementById('item-name-input').value = single.name;
+                document.getElementById('item-qty-input').value = single.qty;
+                formCategory = single.category;
+                formCategoryManuallySet = true;
+                updateFormCategoryButton();
+                showToast('🎙️ ' + single.name + ' (' + CATEGORIES[single.category].label + ')');
+            } else {
+                pendingMultiVoiceItems = parsedList;
+                var multiBanner = document.getElementById('voice-multi-banner');
+                var chipsDiv = document.getElementById('voice-multi-chips');
+                chipsDiv.innerHTML = parsedList.map(function(it) {
+                    var cat = CATEGORIES[it.category] || CATEGORIES.divers;
+                    return '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-slate-800">' +
+                        '<span>' + cat.emoji + '</span>' +
+                        '<span>' + escapeHtml(it.name) + '</span>' +
+                        (it.qty ? '<span class="text-emerald-700 font-semibold">(' + escapeHtml(it.qty) + ')</span>' : '') +
+                        '</span>';
+                }).join('');
+                multiBanner.classList.remove('hidden');
+            }
+        }
+
+        window.dismissVoiceMultiBanner = function() {
+            pendingMultiVoiceItems = [];
+            var multiBanner = document.getElementById('voice-multi-banner');
+            if (multiBanner) multiBanner.classList.add('hidden');
+        };
+
+        window.confirmAddMultiVoiceItems = function() {
+            var activeList = getActiveList();
+            if (!activeList || pendingMultiVoiceItems.length === 0) return;
+            var assigneeSelect = document.getElementById('item-assignee-select');
+            var assignedTo = assigneeSelect ? assigneeSelect.value : '';
+            if (!isCurrentUserListAdmin(activeList) && !assignedTo) {
+                assignedTo = appState.activeUserId;
+            }
+            var count = pendingMultiVoiceItems.length;
+            for (var i = 0; i < count; i++) {
+                var p = pendingMultiVoiceItems[i];
+                appState.items.push({
+                    id: generateId('item'),
+                    listId: activeList.id,
+                    name: p.name,
+                    qty: p.qty,
+                    category: p.category,
+                    assignedTo: assignedTo,
+                    checked: false,
+                    checkedBy: null,
+                    checkedAt: null
+                });
+            }
+            dismissVoiceMultiBanner();
+            commitState();
+            showToast(count + ' articles ajoutés à la liste !');
+        };
+
+        // 9. Main Render Pipeline
+        function renderApp() {
+            renderHeaderUser();
+            renderListsTabs();
+
+            var activeList = getActiveList();
+            var noListsEl = document.getElementById('no-lists-state');
+            var workspaceEl = document.getElementById('active-list-workspace');
+
+            if (!activeList) {
+                noListsEl.classList.remove('hidden');
+                workspaceEl.classList.add('hidden');
+                return;
+            }
+
+            noListsEl.classList.add('hidden');
+            workspaceEl.classList.remove('hidden');
+
+            renderActiveListCard(activeList);
+            renderAssigneeSelect(activeList);
+            updateFormCategoryButton();
+            renderFilterBar(activeList);
+            renderItemsList(activeList);
+        }
+
+        function renderHeaderUser() {
+            var activeUser = getActiveUser();
+            if (!activeUser) return;
+            var color = getColor(activeUser.colorId);
+            var avatarEl = document.getElementById('header-user-avatar');
+            avatarEl.textContent = getInitials(activeUser.name);
+            avatarEl.style.backgroundColor = color.bg;
+
+            var selectEl = document.getElementById('header-user-select');
+            selectEl.innerHTML = appState.users.map(function(u) {
+                return '<option value="' + u.id + '"' + (u.id === activeUser.id ? ' selected' : '') + '>' + escapeHtml(u.name) + '</option>';
+            }).join('');
+        }
+
+        function renderListsTabs() {
+            var container = document.getElementById('lists-tabs-container');
+            var activeList = getActiveList();
+            var html = '';
+
+            for (var i = 0; i < appState.lists.length; i++) {
+                var lst = appState.lists[i];
+                var isSelected = activeList && lst.id === activeList.id;
+                var isAdmin = isCurrentUserListAdmin(lst);
+                var count = 0;
+                for (var j = 0; j < appState.items.length; j++) {
+                    var it = appState.items[j];
+                    if (it.listId === lst.id && !it.checked) {
+                        if (isAdmin || it.assignedTo === appState.activeUserId) count++;
+                    }
+                }
+                html += '<button type="button" onclick="selectList(\'' + lst.id + '\')" ' +
+                    'class="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 transition border ' +
+                    (isSelected
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100') + '">' +
+                    '<span>' + escapeHtml(lst.icon || '🛒') + '</span>' +
+                    '<span class="max-w-[140px] truncate">' + escapeHtml(lst.name) + '</span>' +
+                    (!isAdmin ? '<span class="text-[10px] opacity-80">🤝</span>' : '') +
+                    '<span class="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ' +
+                    (isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600') + '">' + count + '</span>' +
+                    '</button>';
+            }
+
+            html += '<button type="button" onclick="openListModal(\'create\')" ' +
+                'class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-extrabold shrink-0 hover:bg-emerald-100">+ Liste</button>';
+            html += '<button type="button" onclick="openListModal(\'join\')" ' +
+                'class="px-3 py-2 rounded-xl bg-white text-slate-700 border border-slate-200 text-xs font-bold shrink-0 hover:bg-slate-100">Rejoindre</button>';
+
+            container.innerHTML = html;
+        }
+
+        function getListMemberObjects(list) {
+            var members = [];
+            var seen = {};
+            var codeUpper = list.code.toUpperCase();
+
+            var addMemberId = function(uid) {
+                if (!uid || seen[uid]) return;
+                seen[uid] = true;
+                var u = getUserById(uid) || (knownGuestsByCode[codeUpper] && knownGuestsByCode[codeUpper][uid]);
+                if (u) members.push(u);
+            };
+
+            for (var i = 0; i < list.memberIds.length; i++) {
+                addMemberId(list.memberIds[i]);
+            }
+            if (knownGuestsByCode[codeUpper]) {
+                Object.keys(knownGuestsByCode[codeUpper]).forEach(function(gid) {
+                    addMemberId(gid);
+                });
+            }
+            if (members.length === 0) {
+                var activeU = getActiveUser();
+                if (activeU) members.push(activeU);
+            }
+            return members;
+        }
+
+        function renderActiveListCard(list) {
+            var isAdmin = isCurrentUserListAdmin(list);
+            document.getElementById('active-list-icon').textContent = list.icon || '🛒';
+            document.getElementById('active-list-name').textContent = list.name;
+            document.getElementById('active-list-code').textContent = list.code;
+
+            var roleBadge = document.getElementById('active-list-role-badge');
+            var renameBtn = document.getElementById('btn-rename-list');
+            var deleteOrLeaveBtn = document.getElementById('btn-delete-or-leave-list');
+            var guestBanner = document.getElementById('guest-view-banner');
+
+            if (isAdmin) {
+                roleBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200';
+                roleBadge.textContent = '👑 Admin';
+                renameBtn.classList.remove('hidden');
+                guestBanner.classList.add('hidden');
+                deleteOrLeaveBtn.title = 'Supprimer définitivement la liste pour tout le monde';
+                deleteOrLeaveBtn.className = 'p-2 rounded-xl text-rose-600 bg-rose-50 hover:bg-rose-100 active:scale-95 shrink-0 flex items-center gap-1 text-xs font-bold';
+                deleteOrLeaveBtn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
+            } else {
+                roleBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200';
+                roleBadge.textContent = '👤 Invité';
+                renameBtn.classList.add('hidden');
+                guestBanner.classList.remove('hidden');
+                deleteOrLeaveBtn.title = 'Quitter cette liste partagée';
+                deleteOrLeaveBtn.className = 'px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 active:scale-95 shrink-0 flex items-center gap-1 text-[11px] font-bold';
+                deleteOrLeaveBtn.innerHTML = '<span>🚪 Quitter</span>';
+            }
+
+            var members = getListMemberObjects(list);
+            document.getElementById('active-members-count').textContent = members.length + (members.length > 1 ? ' membres' : ' membre');
+
+            var visibleListItems = appState.items.filter(function(it) {
+                if (it.listId !== list.id) return false;
+                if (!isAdmin) return it.assignedTo === appState.activeUserId;
+                return true;
+            });
+
+            var total = visibleListItems.length;
+            var done = visibleListItems.filter(function(it) { return it.checked; }).length;
+            var pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+            document.getElementById('progress-label').textContent = isAdmin
+                ? (done + ' / ' + total + (total > 1 ? ' articles récupérés' : ' article récupéré'))
+                : (done + ' / ' + total + (total > 1 ? ' articles à vous récupérés' : ' article à vous récupéré'));
+            document.getElementById('progress-pct').textContent = pct + '%';
+            document.getElementById('progress-bar').style.width = pct + '%';
+
+            var stripHtml = '';
+            var displayMembers = isAdmin ? members : [getActiveUser()].filter(Boolean);
+            for (var m = 0; m < displayMembers.length; m++) {
+                var mem = displayMembers[m];
+                var col = getColor(mem.colorId);
+                var pendingForMem = visibleListItems.filter(function(it) { return it.assignedTo === mem.id && !it.checked; }).length;
+                var isMemberFilterActive = currentFilter === ('member:' + mem.id);
+                stripHtml += '<button type="button" onclick="toggleMemberFilter(\'' + mem.id + '\')" ' +
+                    'class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 border transition ' +
+                    (isMemberFilterActive ? 'ring-2 ring-slate-900' : '') + '" ' +
+                    'style="background-color:' + col.light + '; color:' + col.text + '; border-color:' + col.bg + '33;">' +
+                    '<span class="w-2 h-2 rounded-full" style="background-color:' + col.bg + ';"></span>' +
+                    '<span>' + escapeHtml(mem.name) + ' : ' + pendingForMem + '</span>' +
+                    '</button>';
+            }
+
+            if (isAdmin) {
+                var unassignedCount = visibleListItems.filter(function(it) { return !it.assignedTo && !it.checked; }).length;
+                if (unassignedCount > 0) {
+                    stripHtml += '<button type="button" onclick="setFilter(\'unassigned\')" ' +
+                        'class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 shrink-0">' +
+                        'Non assignés : ' + unassignedCount + '</button>';
+                }
+            }
+            document.getElementById('member-chips-strip').innerHTML = stripHtml;
+        }
+
+        function renderAssigneeSelect(list) {
+            var selectEl = document.getElementById('item-assignee-select');
+            var isAdmin = isCurrentUserListAdmin(list);
+            var prevVal = selectEl.value;
+            var html = '';
+
+            if (!isAdmin) {
+                var me = getActiveUser();
+                if (me) {
+                    html += '<option value="' + me.id + '" selected>Pour moi (' + escapeHtml(me.name) + ')</option>';
+                }
+            } else {
+                var members = getListMemberObjects(list);
+                html = '<option value="">👤 Qui le prend ?</option>';
+                for (var i = 0; i < members.length; i++) {
+                    var m = members[i];
+                    html += '<option value="' + m.id + '">' + escapeHtml(m.name) + '</option>';
+                }
+            }
+            selectEl.innerHTML = html;
+            if (isAdmin && prevVal) selectEl.value = prevVal;
+        }
+
+        function updateFormCategoryButton() {
+            var cat = CATEGORIES[formCategory] || CATEGORIES.fruits;
+            document.getElementById('form-cat-emoji').textContent = cat.emoji;
+            document.getElementById('form-cat-label').textContent = cat.label;
+        }
+
+        function renderFilterBar(list) {
+            var isAdmin = isCurrentUserListAdmin(list);
+            var listItems = appState.items.filter(function(it) {
+                if (it.listId !== list.id) return false;
+                if (!isAdmin) return it.assignedTo === appState.activeUserId;
+                return true;
+            });
+
+            var total = listItems.length;
+            var pending = listItems.filter(function(it) { return !it.checked; }).length;
+            var mine = listItems.filter(function(it) { return it.assignedTo === appState.activeUserId && !it.checked; }).length;
+            var unassigned = listItems.filter(function(it) { return !it.assignedTo && !it.checked; }).length;
+            var checkedCount = listItems.filter(function(it) { return it.checked; }).length;
+
+            var pills = isAdmin
+                ? [
+                    { id: 'all', label: 'Tout (' + total + ')' },
+                    { id: 'pending', label: 'À prendre (' + pending + ')' },
+                    { id: 'mine', label: 'Mes articles (' + mine + ')' },
+                    { id: 'unassigned', label: 'Non assignés (' + unassigned + ')' }
+                  ]
+                : [
+                    { id: 'all', label: 'Mes articles (' + total + ')' },
+                    { id: 'pending', label: 'À récupérer (' + pending + ')' }
+                  ];
+
+            document.getElementById('filter-pills-row').innerHTML = pills.map(function(p) {
+                var active = currentFilter === p.id;
+                return '<button type="button" onclick="setFilter(\'' + p.id + '\')" ' +
+                    'class="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 transition ' +
+                    (active ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100') + '">' +
+                    p.label + '</button>';
+            }).join('');
+
+            var catSelect = document.getElementById('category-filter-select');
+            var catOptions = '<option value="all">🏷️ Tous les rayons (16)</option>';
+            for (var i = 0; i < CATEGORY_KEYS.length; i++) {
+                var k = CATEGORY_KEYS[i];
+                var c = CATEGORIES[k];
+                var countInCat = listItems.filter(function(it) { return it.category === k; }).length;
+                catOptions += '<option value="' + k + '"' + (currentCategoryFilter === k ? ' selected' : '') + '>' +
+                    c.emoji + ' ' + c.label + (countInCat > 0 ? ' (' + countInCat + ')' : '') + '</option>';
+            }
+            catSelect.innerHTML = catOptions;
+
+            var groupBtn = document.getElementById('toggle-group-btn');
+            groupBtn.textContent = groupByRayon ? 'Par rayon ✓' : 'Liste simple';
+            groupBtn.className = 'px-2.5 py-1.5 rounded-xl border text-xs font-bold shrink-0 ' +
+                (groupByRayon ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-white border-slate-200 text-slate-700');
+
+            var clearBtn = document.getElementById('clear-checked-btn');
+            if (checkedCount > 0) {
+                clearBtn.classList.remove('hidden');
+                clearBtn.textContent = 'Nettoyer validés (' + checkedCount + ')';
+            } else {
+                clearBtn.classList.add('hidden');
+            }
+        }
+
+        function renderItemsList(list) {
+            var container = document.getElementById('items-container');
+            var emptyState = document.getElementById('empty-filter-state');
+            var isAdmin = isCurrentUserListAdmin(list);
+
+            var filtered = appState.items.filter(function(it) {
+                if (it.listId !== list.id) return false;
+                if (!isAdmin && it.assignedTo !== appState.activeUserId) return false;
+
+                if (currentFilter === 'pending' && it.checked) return false;
+                if (currentFilter === 'mine' && it.assignedTo !== appState.activeUserId) return false;
+                if (currentFilter === 'unassigned' && it.assignedTo) return false;
+                if (currentFilter.indexOf('member:') === 0) {
+                    var targetUid = currentFilter.substring(7);
+                    if (it.assignedTo !== targetUid) return false;
+                }
+                if (currentCategoryFilter !== 'all' && it.category !== currentCategoryFilter) return false;
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                var titleEl = document.getElementById('empty-filter-title');
+                var subEl = document.getElementById('empty-filter-subtitle');
+                if (!isAdmin) {
+                    titleEl.textContent = 'Aucun produit ne vous est encore affecté';
+                    subEl.textContent = 'Dès que l\'administrateur vous attribuera un produit, il apparaîtra ici.';
+                } else {
+                    titleEl.textContent = 'Aucun article affiché';
+                    subEl.textContent = 'Ajoutez un produit ci-dessus ou réinitialisez les filtres.';
+                }
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+
+            if (!groupByRayon) {
+                var sorted = filtered.slice().sort(function(a, b) {
+                    return (a.checked === b.checked) ? 0 : (a.checked ? 1 : -1);
+                });
+                container.innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 shadow-xs overflow-hidden">' +
+                    sorted.map(function(it) { return renderSingleItemRow(it, true); }).join('') +
+                    '</div>';
+                return;
+            }
+
+            var groupedHtml = '';
+            for (var c = 0; c < CATEGORY_KEYS.length; c++) {
+                var catKey = CATEGORY_KEYS[c];
+                var catItems = filtered.filter(function(it) { return (it.category || 'divers') === catKey; });
+                if (catItems.length === 0) continue;
+
+                catItems.sort(function(a, b) {
+                    return (a.checked === b.checked) ? 0 : (a.checked ? 1 : -1);
+                });
+
+                var cat = CATEGORIES[catKey] || CATEGORIES.divers;
+                var isCollapsed = !!collapsedRayons[catKey];
+                var remainingInCat = catItems.filter(function(it) { return !it.checked; }).length;
+
+                groupedHtml += '<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">' +
+                    '<button type="button" onclick="toggleRayonCollapse(\'' + catKey + '\')" ' +
+                    'class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition" ' +
+                    'style="background-color:' + cat.bg + '66;">' +
+                        '<div class="flex items-center gap-2 min-w-0">' +
+                            '<span class="text-base">' + cat.emoji + '</span>' +
+                            '<span class="text-xs font-extrabold tracking-tight truncate" style="color:' + cat.text + ';">' + cat.label + '</span>' +
+                            '<span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-white/80" style="color:' + cat.text + ';">' +
+                                remainingInCat + '/' + catItems.length +
+                            '</span>' +
+                        '</div>' +
+                        '<svg class="w-4 h-4 transition-transform ' + (isCollapsed ? '-rotate-90' : '') + '" style="color:' + cat.text + ';" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">' +
+                            '<path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>' +
+                        '</svg>' +
+                    '</button>' +
+                    (isCollapsed ? '' : '<div class="divide-y divide-slate-100">' + catItems.map(function(it) { return renderSingleItemRow(it, false); }).join('') + '</div>') +
+                '</div>';
+            }
+            container.innerHTML = groupedHtml;
+        }
+
+        function renderSingleItemRow(item, showCategoryBadge) {
+            var activeList = getActiveList();
+            var isAdmin = isCurrentUserListAdmin(activeList);
+            var assignedUser = getUserById(item.assignedTo);
+            var checkedByUser = getUserById(item.checkedBy);
+            var cat = CATEGORIES[item.category] || CATEGORIES.divers;
+
+            var assigneeBadgeHtml = '';
+            if (assignedUser) {
+                var uCol = getColor(assignedUser.colorId);
+                assigneeBadgeHtml = '<button type="button" ' + (isAdmin ? 'onclick="openAssignModal(\'' + item.id + '\')"' : 'disabled') + ' ' +
+                    'class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold shrink-0 ' + (isAdmin ? 'active:scale-95 transition' : 'cursor-default') + '" ' +
+                    'style="background-color:' + uCol.light + '; color:' + uCol.text + ';">' +
+                    '<span class="w-4 h-4 rounded-full text-[9px] font-extrabold text-white flex items-center justify-center" style="background-color:' + uCol.bg + ';">' +
+                        getInitials(assignedUser.name) +
+                    '</span>' +
+                    '<span class="max-w-[76px] truncate">' + escapeHtml(assignedUser.name) + '</span>' +
+                '</button>';
+            } else if (isAdmin) {
+                assigneeBadgeHtml = '<button type="button" onclick="openAssignModal(\'' + item.id + '\')" ' +
+                    'class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 shrink-0 active:scale-95 transition">' +
+                    '+ Qui ?</button>';
+            }
+
+            return '<div class="px-3.5 py-2.5 flex items-center gap-2.5 transition ' + (item.checked ? 'bg-slate-50/80' : 'bg-white') + '">' +
+                '<button type="button" onclick="toggleItemChecked(\'' + item.id + '\')" aria-label="Valider l\'article" ' +
+                    'class="w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition ' +
+                    (item.checked
+                        ? 'bg-emerald-500 border-emerald-500 text-white'
+                        : 'border-slate-300 hover:border-emerald-500 bg-white') + '">' +
+                    (item.checked
+                        ? '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>'
+                        : '') +
+                '</button>' +
+
+                '<div class="flex-1 min-w-0">' +
+                    '<div class="flex items-center gap-1.5 flex-wrap">' +
+                        '<span class="text-sm font-bold leading-snug ' + (item.checked ? 'line-through text-slate-400' : 'text-slate-900') + '">' +
+                            escapeHtml(item.name) +
+                        '</span>' +
+                        (item.qty
+                            ? '<span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold">' + escapeHtml(item.qty) + '</span>'
+                            : '') +
+                    '</div>' +
+                    '<div class="flex items-center gap-2 mt-0.5 flex-wrap">' +
+                        '<button type="button" onclick="openCategoryModal(\'' + item.id + '\')" ' +
+                            'class="inline-flex items-center gap-1 text-[10px] font-bold rounded px-1.5 py-0.5 hover:opacity-80" ' +
+                            'style="background-color:' + cat.bg + '; color:' + cat.text + ';">' +
+                            (showCategoryBadge ? (cat.emoji + ' ' + cat.label) : 'Rayon') +
+                        '</button>' +
+                        (item.checked && checkedByUser
+                            ? '<span class="text-[10px] font-semibold text-emerald-700">✓ Pris par ' + escapeHtml(checkedByUser.name) + (item.checkedAt ? ' à ' + item.checkedAt : '') + '</span>'
+                            : '') +
+                    '</div>' +
+                '</div>' +
+
+                '<div class="flex items-center gap-1.5 shrink-0">' +
+                    assigneeBadgeHtml +
+                    '<button type="button" onclick="deleteItem(\'' + item.id + '\')" aria-label="Supprimer l\'article" ' +
+                        'class="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50">' +
+                        '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">' +
+                            '<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>' +
+                        '</svg>' +
+                    '</button>' +
+                '</div>' +
+            '</div>';
+        }
+
+        // 10. Interactive Actions
+        window.selectList = function(listId) {
+            appState.activeListId = listId;
+            currentFilter = 'all';
+            currentCategoryFilter = 'all';
+            commitState(true);
+            var activeList = getActiveList();
+            if (activeList) {
+                var cUpper = activeList.code.toUpperCase();
+                subscribeToListCode(cUpper);
+                if (!isCurrentUserListAdmin(activeList)) {
+                    announceGuestPresence(cUpper);
+                }
+            }
+        };
+
+        window.setFilter = function(filterId) {
+            currentFilter = filterId;
+            renderApp();
+        };
+
+        window.toggleMemberFilter = function(memberId) {
+            var key = 'member:' + memberId;
+            currentFilter = (currentFilter === key) ? 'all' : key;
+            renderApp();
+        };
+
+        window.toggleGroupByRayon = function() {
+            groupByRayon = !groupByRayon;
+            renderApp();
+        };
+
+        window.toggleRayonCollapse = function(catKey) {
+            collapsedRayons[catKey] = !collapsedRayons[catKey];
+            renderApp();
+        };
+
+        window.toggleItemChecked = function(itemId) {
+            var activeUser = getActiveUser();
+            var now = new Date();
+            var hh = String(now.getHours()).padStart(2, '0');
+            var mm = String(now.getMinutes()).padStart(2, '0');
+
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === itemId) {
+                    var nextState = !appState.items[i].checked;
+                    appState.items[i].checked = nextState;
+                    appState.items[i].checkedBy = nextState && activeUser ? activeUser.id : null;
+                    appState.items[i].checkedAt = nextState ? (hh + ':' + mm) : null;
+                    break;
+                }
+            }
+            commitState();
+        };
+
+        window.deleteItem = function(itemId) {
+            appState.items = appState.items.filter(function(it) { return it.id !== itemId; });
+            commitState();
+            showToast('Article supprimé');
+        };
+
+        window.clearCheckedItems = function() {
+            var activeList = getActiveList();
+            if (!activeList) return;
+            var isAdmin = isCurrentUserListAdmin(activeList);
+            appState.items = appState.items.filter(function(it) {
+                if (it.listId !== activeList.id) return true;
+                if (!isAdmin && it.assignedTo !== appState.activeUserId) return true;
+                return !it.checked;
+            });
+            commitState();
+            showToast('Articles validés nettoyés');
+        };
+
+        window.handleDeleteOrLeaveActiveList = function() {
+            var activeList = getActiveList();
+            if (!activeList) return;
+            var isAdmin = isCurrentUserListAdmin(activeList);
+            var delId = activeList.id;
+            var delCode = activeList.code.toUpperCase();
+            var delName = activeList.name;
+
+            if (isAdmin) {
+                showConfirmDialog(
+                    'Supprimer la liste pour tout le monde ?',
+                    'En tant qu\'administrateur, supprimer "' + delName + '" la supprimera définitivement chez vous et chez tous les invités ayant rejoint cette liste.',
+                    function() {
+                        appState.deletedCodes[delCode] = true;
+                        appState.items = appState.items.filter(function(it) { return it.listId !== delId; });
+                        appState.lists = appState.lists.filter(function(l) { return l.id !== delId; });
+                        appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+                        safeSaveState(appState);
+                        renderApp();
+                        showToast('Liste "' + delName + '" supprimée définitivement');
+
+                        if (mqttClient && mqttConnected) {
+                            try {
+                                mqttClient.publish(MQTT_TOPIC_PREFIX + '/lists/' + delCode, JSON.stringify({
+                                    v: 7,
+                                    code: delCode,
+                                    list: { id: delId, name: delName, code: delCode },
+                                    deleted: true,
+                                    updatedAt: Date.now()
+                                }), { qos: 1, retain: true });
+                                mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + delCode, JSON.stringify({
+                                    type: 'LIST_DELETED',
+                                    code: delCode,
+                                    listId: delId
+                                }), { qos: 1 });
+                            } catch (eMqttDel) {}
+                        }
+
+                        if (syncChannel) {
+                            try {
+                                syncChannel.postMessage({
+                                    type: 'LIST_DELETED',
+                                    code: delCode,
+                                    listId: delId,
+                                    senderTab: TAB_INSTANCE_ID
+                                });
+                            } catch (e) {}
+                        }
+
+                        var writeTombstone = function() {
+                            if (!cloudReady || !cloudDb) return;
+                            var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', delCode);
+                            cloudDb.fs.setDoc(docRef, {
+                                v: 7,
+                                code: delCode,
+                                list: { id: delId, name: delName, code: delCode },
+                                deleted: true,
+                                updatedAt: Date.now()
+                            }, { merge: true }).catch(function() {});
+                        };
+
+                        if (cloudReady) {
+                            writeTombstone();
+                        } else {
+                            initBackgroundCloudSync().then(function(ok) {
+                                if (ok) writeTombstone();
+                            });
+                        }
+                    },
+                    'Supprimer pour tous'
+                );
+            } else {
+                showConfirmDialog(
+                    'Quitter cette liste partagée ?',
+                    'Vous ne verrez plus "' + delName + '" sur votre appareil, mais elle restera accessible à son administrateur.',
+                    function() {
+                        appState.items = appState.items.filter(function(it) { return it.listId !== delId; });
+                        appState.lists = appState.lists.filter(function(l) { return l.id !== delId; });
+                        appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+                        safeSaveState(appState);
+                        renderApp();
+                        showToast('Vous avez quitté "' + delName + '"');
+                    },
+                    'Quitter la liste'
+                );
+            }
+        };
+
+        window.copyShareCode = function() {
+            var activeList = getActiveList();
+            if (!activeList) return;
+            copyTextToClipboard(activeList.code, 'Code ' + activeList.code + ' copié !');
+        };
+
+        window.copyFullShareLink = function() {
+            var activeList = getActiveList();
+            if (!activeList) return;
+            pushListToCloud(activeList.id);
+            var baseUrl = window.location.href.split('#')[0].split('?')[0];
+            var shareUrl = baseUrl + '?join=' + encodeURIComponent(activeList.code.toUpperCase());
+            copyTextToClipboard(shareUrl, 'Lien d\'invitation copié !');
+        };
+
+        function copyTextToClipboard(text, successMsg) {
+            try {
+                var ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                showToast(successMsg);
+            } catch (e) {
+                showToast('Code : ' + text);
+            }
+        }
+
+        // 11. Modals Logic
+        window.openCategoryModal = function(targetItemId) {
+            categoryModalTargetItemId = targetItemId;
+            var searchInput = document.getElementById('category-search-input');
+            searchInput.value = '';
+            renderCategoryModalGrid('');
+            openModal('category-modal');
+        };
+
+        function renderCategoryModalGrid(searchQuery) {
+            var normQ = normalizeStr(searchQuery);
+            var currentCatKey = formCategory;
+            if (categoryModalTargetItemId) {
+                for (var i = 0; i < appState.items.length; i++) {
+                    if (appState.items[i].id === categoryModalTargetItemId) {
+                        currentCatKey = appState.items[i].category;
+                        break;
+                    }
+                }
+            }
+
+            var html = '';
+            for (var j = 0; j < CATEGORY_KEYS.length; j++) {
+                var key = CATEGORY_KEYS[j];
+                var cat = CATEGORIES[key];
+                if (normQ && normalizeStr(cat.label).indexOf(normQ) === -1 && cat.keywords.join(' ').indexOf(normQ) === -1) {
+                    continue;
+                }
+                var isSelected = key === currentCatKey;
+                html += '<button type="button" onclick="selectCategoryFromModal(\'' + key + '\')" ' +
+                    'class="p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition ' +
+                    (isSelected ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600' : 'border-slate-200 hover:bg-slate-50') + '">' +
+                    '<span class="w-8 h-8 rounded-lg flex items-center justify-center text-lg shrink-0" style="background-color:' + cat.bg + ';">' + cat.emoji + '</span>' +
+                    '<span class="text-xs font-bold text-slate-800 leading-tight">' + cat.label + '</span>' +
+                '</button>';
+            }
+            document.getElementById('category-grid-list').innerHTML = html || '<p class="text-xs text-slate-400 col-span-2 text-center py-4">Aucun rayon trouvé</p>';
+        }
+
+        window.selectCategoryFromModal = function(catKey) {
+            if (categoryModalTargetItemId) {
+                for (var i = 0; i < appState.items.length; i++) {
+                    if (appState.items[i].id === categoryModalTargetItemId) {
+                        appState.items[i].category = catKey;
+                        break;
+                    }
+                }
+                commitState();
+                showToast('Rayon modifié : ' + CATEGORIES[catKey].label);
+            } else {
+                formCategory = catKey;
+                formCategoryManuallySet = true;
+                updateFormCategoryButton();
+            }
+            closeModal('category-modal');
+        };
+
+        window.openAssignModal = function(itemId) {
+            var activeList = getActiveList();
+            if (!activeList || !isCurrentUserListAdmin(activeList)) return;
+            assignModalTargetItemId = itemId;
+            var targetItem = null;
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === itemId) { targetItem = appState.items[i]; break; }
+            }
+            if (!targetItem) return;
+
+            document.getElementById('assign-modal-item-title').textContent = targetItem.name + (targetItem.qty ? ' (' + targetItem.qty + ')' : '');
+
+            var members = getListMemberObjects(activeList);
+            var html = '<button type="button" onclick="assignItemToUser(\'\')" ' +
+                'class="w-full p-3 rounded-xl border flex items-center justify-between text-left ' +
+                (!targetItem.assignedTo ? 'border-emerald-600 bg-emerald-50/70' : 'border-slate-200 hover:bg-slate-50') + '">' +
+                '<span class="text-xs font-bold text-slate-700">👤 Non assigné (libre)</span>' +
+                (!targetItem.assignedTo ? '<span class="text-xs font-extrabold text-emerald-700">✓</span>' : '') +
+            '</button>';
+
+            for (var m = 0; m < members.length; m++) {
+                var mem = members[m];
+                var col = getColor(mem.colorId);
+                var selected = targetItem.assignedTo === mem.id;
+                html += '<button type="button" onclick="assignItemToUser(\'' + mem.id + '\')" ' +
+                    'class="w-full p-3 rounded-xl border flex items-center justify-between text-left transition ' +
+                    (selected ? 'border-emerald-600 bg-emerald-50/70' : 'border-slate-200 hover:bg-slate-50') + '">' +
+                    '<div class="flex items-center gap-2.5">' +
+                        '<span class="w-7 h-7 rounded-full text-xs font-extrabold text-white flex items-center justify-center" style="background-color:' + col.bg + ';">' +
+                            getInitials(mem.name) +
+                        '</span>' +
+                        '<span class="text-xs font-bold text-slate-900">' + escapeHtml(mem.name) + '</span>' +
+                    '</div>' +
+                    (selected ? '<span class="text-xs font-extrabold text-emerald-700">✓</span>' : '') +
+                '</button>';
+            }
+
+            document.getElementById('assign-members-list').innerHTML = html;
+            openModal('assign-modal');
+        };
+
+        window.assignItemToUser = function(userId) {
+            if (!assignModalTargetItemId) return;
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === assignModalTargetItemId) {
+                    appState.items[i].assignedTo = userId;
+                    break;
+                }
+            }
+            closeModal('assign-modal');
+            commitState();
+        };
+
+        // 12. Profile & Household Modal
+        window.openProfileModal = function(focusNameInput) {
+            var activeUser = getActiveUser();
+            if (!activeUser) return;
+            editingMemberId = null;
+            selectedActiveProfileColor = activeUser.colorId || 'emerald';
+
+            var nameInput = document.getElementById('active-profile-name-input');
+            nameInput.value = activeUser.name;
+            var badge = document.getElementById('profile-active-badge');
+            badge.style.backgroundColor = getColor(selectedActiveProfileColor).bg;
+
+            renderColorSwatches('active-profile-colors', selectedActiveProfileColor, 'selectActiveProfileColor');
+            renderColorSwatches('new-member-colors', selectedNewMemberColor, 'selectNewMemberColor');
+
+            var activeList = getActiveList();
+            var shareBox = document.getElementById('modal-share-box');
+            if (activeList) {
+                shareBox.classList.remove('hidden');
+                document.getElementById('modal-share-list-name').textContent = activeList.name;
+                document.getElementById('modal-share-code').textContent = activeList.code;
+            } else {
+                shareBox.classList.add('hidden');
+            }
+
+            renderHouseholdMembersList();
+            openModal('profile-modal');
+
+            if (focusNameInput) {
+                setTimeout(function() {
+                    nameInput.focus();
+                    nameInput.select();
+                }, 80);
+            }
+        };
+
+        function renderColorSwatches(containerId, selectedColorId, handlerName) {
+            var container = document.getElementById(containerId);
+            container.innerHTML = USER_COLORS.map(function(c) {
+                var active = c.id === selectedColorId;
+                return '<button type="button" onclick="' + handlerName + '(\'' + c.id + '\')" aria-label="' + c.label + '" ' +
+                    'class="w-7 h-7 rounded-full transition flex items-center justify-center ' +
+                    (active ? 'ring-2 ring-offset-2 ring-slate-900 scale-110' : 'opacity-80 hover:opacity-100') + '" ' +
+                    'style="background-color:' + c.bg + ';">' +
+                    (active ? '<span class="text-white text-xs font-extrabold">✓</span>' : '') +
+                '</button>';
+            }).join('');
+        }
+
+        window.selectActiveProfileColor = function(colorId) {
+            selectedActiveProfileColor = colorId;
+            document.getElementById('profile-active-badge').style.backgroundColor = getColor(colorId).bg;
+            renderColorSwatches('active-profile-colors', selectedActiveProfileColor, 'selectActiveProfileColor');
+        };
+
+        window.selectNewMemberColor = function(colorId) {
+            selectedNewMemberColor = colorId;
+            renderColorSwatches('new-member-colors', selectedNewMemberColor, 'selectNewMemberColor');
+        };
+
+        function renderHouseholdMembersList() {
+            var container = document.getElementById('household-members-list');
+            var activeList = getActiveList();
+            var allDisplayUsers = activeList ? getListMemberObjects(activeList) : appState.users.slice();
+            for (var u = 0; u < appState.users.length; u++) {
+                var exists = allDisplayUsers.some(function(x) { return x.id === appState.users[u].id; });
+                if (!exists) allDisplayUsers.push(appState.users[u]);
+            }
+
+            document.getElementById('household-count-label').textContent =
+                allDisplayUsers.length + (allDisplayUsers.length > 1 ? ' personnes' : ' personne');
+
+            var html = '';
+            for (var i = 0; i < allDisplayUsers.length; i++) {
+                var mem = allDisplayUsers[i];
+                var col = getColor(mem.colorId);
+                var isCurrent = mem.id === appState.activeUserId;
+                var isListOwner = activeList && activeList.ownerId === mem.id;
+                var isLocalAccountUser = appState.users.some(function(x) { return x.id === mem.id; }) && isCurrent;
+
+                if (editingMemberId === mem.id) {
+                    html += '<div class="p-3 rounded-2xl border border-emerald-400 bg-emerald-50/40 space-y-2">' +
+                        '<div class="flex gap-2">' +
+                            '<input type="text" id="inline-edit-member-name" value="' + escapeHtml(mem.name) + '" maxlength="24" ' +
+                                'class="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold focus:outline-none">' +
+                            '<button type="button" onclick="saveInlineMemberEdit(\'' + mem.id + '\')" ' +
+                                'class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">OK</button>' +
+                            '<button type="button" onclick="cancelInlineMemberEdit()" ' +
+                                'class="px-2.5 py-2 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold">✕</button>' +
+                        '</div>' +
+                        '<div class="flex items-center gap-1.5 flex-wrap">' +
+                            USER_COLORS.map(function(c) {
+                                var sel = c.id === editingMemberColor;
+                                return '<button type="button" onclick="setInlineMemberColor(\'' + c.id + '\')" ' +
+                                    'class="w-6 h-6 rounded-full ' + (sel ? 'ring-2 ring-offset-1 ring-slate-900' : '') + '" ' +
+                                    'style="background-color:' + c.bg + ';"></button>';
+                            }).join('') +
+                        '</div>' +
+                    '</div>';
+                } else {
+                    html += '<div class="p-2.5 rounded-2xl border ' + (isCurrent ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-white') + ' flex items-center justify-between gap-2">' +
+                        '<div class="flex items-center gap-2.5 min-w-0">' +
+                            '<span class="w-8 h-8 rounded-full text-xs font-extrabold text-white flex items-center justify-center shrink-0" style="background-color:' + col.bg + ';">' +
+                                getInitials(mem.name) +
+                            '</span>' +
+                            '<div class="min-w-0">' +
+                                '<p class="text-xs font-extrabold text-slate-900 truncate">' + escapeHtml(mem.name) + '</p>' +
+                                '<p class="text-[10px] font-semibold text-slate-500">' +
+                                    (isCurrent ? 'Vous (connecté)' : (isListOwner ? '👑 Administrateur' : '👤 Invité / Membre')) +
+                                '</p>' +
+                            '</div>' +
+                        '</div>' +
+                        '<div class="flex items-center gap-1 shrink-0">' +
+                            (isLocalAccountUser
+                                ? '<button type="button" onclick="startInlineMemberEdit(\'' + mem.id + '\')" title="Modifier" ' +
+                                    'class="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100">' +
+                                    '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>' +
+                                  '</button>'
+                                : '') +
+                        '</div>' +
+                    '</div>';
+                }
+            }
+            container.innerHTML = html;
+        }
+
+        window.startInlineMemberEdit = function(memberId) {
+            var u = getUserById(memberId);
+            if (!u) return;
+            editingMemberId = memberId;
+            editingMemberColor = u.colorId || 'emerald';
+            renderHouseholdMembersList();
+        };
+
+        window.cancelInlineMemberEdit = function() {
+            editingMemberId = null;
+            renderHouseholdMembersList();
+        };
+
+        window.setInlineMemberColor = function(colorId) {
+            editingMemberColor = colorId;
+            renderHouseholdMembersList();
+        };
+
+        window.saveInlineMemberEdit = function(memberId) {
+            var input = document.getElementById('inline-edit-member-name');
+            var newName = input ? input.value.trim() : '';
+            if (!newName) return;
+            var u = getUserById(memberId);
+            if (u) {
+                u.name = newName;
+                u.colorId = editingMemberColor;
+            }
+            editingMemberId = null;
+            commitState();
+            renderHouseholdMembersList();
+            if (memberId === appState.activeUserId) {
+                document.getElementById('active-profile-name-input').value = newName;
+            }
+            showToast('Profil mis à jour');
+        };
+
+        // 13. Create / Join / Rename List Modals
+        window.openListModal = function(mode) {
+            switchListModalTab(mode || 'create');
+            document.getElementById('new-list-name-input').value = '';
+            document.getElementById('join-list-code-input').value = '';
+            renderNewListIcons();
+            openModal('list-modal');
+        };
+
+        window.switchListModalTab = function(mode) {
+            var isCreate = mode === 'create';
+            document.getElementById('list-modal-title').textContent = isCreate ? 'Créer une nouvelle liste' : 'Rejoindre une liste partagée';
+            document.getElementById('create-list-form').classList.toggle('hidden', !isCreate);
+            document.getElementById('join-list-form').classList.toggle('hidden', isCreate);
+
+            document.getElementById('tab-create-list').className = 'py-2 rounded-lg text-xs font-bold ' +
+                (isCreate ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600');
+            document.getElementById('tab-join-list').className = 'py-2 rounded-lg text-xs font-bold ' +
+                (!isCreate ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600');
+        };
+
+        function renderNewListIcons() {
+            document.getElementById('new-list-icons').innerHTML = LIST_ICONS.map(function(ico) {
+                var sel = ico === selectedNewListIcon;
+                return '<button type="button" onclick="selectNewListIcon(\'' + ico + '\')" ' +
+                    'class="w-9 h-9 rounded-xl text-lg flex items-center justify-center border transition ' +
+                    (sel ? 'border-emerald-600 bg-emerald-50 scale-105' : 'border-slate-200 bg-slate-50') + '">' + ico + '</button>';
+            }).join('');
+        }
+
+        window.selectNewListIcon = function(ico) {
+            selectedNewListIcon = ico;
+            renderNewListIcons();
+        };
+
+        window.openRenameModal = function() {
+            var activeList = getActiveList();
+            if (!activeList || !isCurrentUserListAdmin(activeList)) return;
+            document.getElementById('rename-list-input').value = activeList.name;
+            openModal('rename-modal');
+        };
+
+        // 14. Form & Event Listeners
+        document.getElementById('header-user-select').addEventListener('change', function(e) {
+            appState.activeUserId = e.target.value;
+            commitState();
+        });
+
+        document.getElementById('item-name-input').addEventListener('input', function(e) {
+            if (formCategoryManuallySet) return;
+            var detected = detectCategoryFromName(e.target.value);
+            if (detected && detected !== formCategory) {
+                formCategory = detected;
+                updateFormCategoryButton();
+            }
+        });
+
+        document.getElementById('add-item-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var activeList = getActiveList();
+            if (!activeList) return;
+
+            var nameInput = document.getElementById('item-name-input');
+            var qtyInput = document.getElementById('item-qty-input');
+            var assigneeSelect = document.getElementById('item-assignee-select');
+
+            var rawName = nameInput.value.trim();
+            if (!rawName) return;
+
+            var isAdmin = isCurrentUserListAdmin(activeList);
+            var assignedTo = assigneeSelect.value || '';
+            if (!isAdmin && !assignedTo) {
+                assignedTo = appState.activeUserId;
+            }
+
+            appState.items.push({
+                id: generateId('item'),
+                listId: activeList.id,
+                name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
+                qty: qtyInput.value.trim(),
+                category: formCategory || 'divers',
+                assignedTo: assignedTo,
+                checked: false,
+                checkedBy: null,
+                checkedAt: null
+            });
+
+            nameInput.value = '';
+            qtyInput.value = '';
+            formCategoryManuallySet = false;
+            commitState();
+        });
+
+        document.getElementById('category-filter-select').addEventListener('change', function(e) {
+            currentCategoryFilter = e.target.value;
+            renderApp();
+        });
+
+        document.getElementById('category-search-input').addEventListener('input', function(e) {
+            renderCategoryModalGrid(e.target.value);
+        });
+
+        document.getElementById('edit-active-profile-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var activeUser = getActiveUser();
+            if (!activeUser) return;
+            var newName = document.getElementById('active-profile-name-input').value.trim();
+            if (!newName) return;
+
+            activeUser.name = newName;
+            activeUser.colorId = selectedActiveProfileColor;
+            commitState();
+            renderHouseholdMembersList();
+            showToast('Profil enregistré : ' + newName);
+        });
+
+        document.getElementById('add-member-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var input = document.getElementById('new-member-name-input');
+            var name = input.value.trim();
+            if (!name) return;
+
+            var newUser = {
+                id: generateId('user'),
+                name: name,
+                colorId: selectedNewMemberColor
+            };
+            appState.users.push(newUser);
+            var activeList = getActiveList();
+            if (activeList && activeList.memberIds.indexOf(newUser.id) === -1) {
+                activeList.memberIds.push(newUser.id);
+            }
+            input.value = '';
+            commitState();
+            renderHouseholdMembersList();
+            showToast(name + ' ajouté à la liste !');
+        });
+
+        document.getElementById('create-list-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var name = document.getElementById('new-list-name-input').value.trim();
+            if (!name) return;
+            var activeUser = getActiveUser();
+            var code = 'SHOP-' + Math.floor(1000 + Math.random() * 9000);
+            var newList = {
+                id: generateId('list'),
+                name: name,
+                icon: selectedNewListIcon,
+                code: code,
+                ownerId: activeUser ? activeUser.id : null,
+                memberIds: activeUser ? [activeUser.id] : []
+            };
+            appState.lists.push(newList);
+            appState.activeListId = newList.id;
+            closeModal('list-modal');
+            commitState();
+            subscribeToListCode(code);
+            showToast('Liste "' + name + '" créée (' + code + ')');
+        });
+
+        function extractCodeFromInput(raw) {
+            var trimmed = String(raw || '').trim();
+            var matchUrl = trimmed.match(/[?&]join=([A-Za-z0-9-]+)/i);
+            if (matchUrl && matchUrl[1]) return matchUrl[1].toUpperCase();
+            var matchShop = trimmed.match(/(SHOP-[0-9A-Z]+)/i);
+            if (matchShop && matchShop[1]) return matchShop[1].toUpperCase();
+            return trimmed.toUpperCase();
+        }
+
+        function joinSharedListByCode(rawInput) {
+            var code = extractCodeFromInput(rawInput);
+            if (!code) return;
+
+            if (isCodeDeleted(code)) {
+                delete appState.deletedCodes[code];
+            }
+
+            var activeUser = getActiveUser();
+
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].code.toUpperCase() === code) {
+                    appState.activeListId = appState.lists[i].id;
+                    closeModal('list-modal');
+                    commitState(true);
+                    if (!isCurrentUserListAdmin(appState.lists[i])) {
+                        announceGuestPresence(code);
+                    }
+                    showToast('Ouverture de "' + appState.lists[i].name + '"');
+                    return;
+                }
+            }
+
+            var finishJoin = function(remotePayload) {
+                if (remotePayload && remotePayload.deleted === true) {
+                    showToast('Cette liste a été supprimée par son administrateur.', true);
+                    return;
+                }
+                if (remotePayload && remotePayload.list) {
+                    delete pendingJoinedCodes[code];
+                    var merged = mergeRemoteListPayload(remotePayload, true);
+                    closeModal('list-modal');
+                    subscribeToListCode(code);
+                    announceGuestPresence(code);
+                    showToast('Liste "' + (merged ? merged.name : code) + '" synchronisée !');
+                    return;
+                }
+
+                pendingJoinedCodes[code] = true;
+                var placeholderList = {
+                    id: generateId('list'),
+                    name: 'Liste ' + code,
+                    icon: '🤝',
+                    code: code,
+                    ownerId: 'remote_admin_' + code,
+                    memberIds: activeUser ? [activeUser.id] : []
+                };
+                appState.lists.push(placeholderList);
+                appState.activeListId = placeholderList.id;
+                safeSaveState(appState);
+                renderApp();
+                closeModal('list-modal');
+                subscribeToListCode(code);
+                announceGuestPresence(code);
+                showToast('Connexion à la liste ' + code + '...');
+            };
+
+            if (!mqttClient) {
+                initMqttRelay();
+            } else {
+                mqttSubscribedCodes[code] = false;
+                subscribeMqttTopicsForCode(code);
+            }
+            if (mqttClient && mqttConnected) {
+                try {
+                    mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + code, JSON.stringify({
+                        type: 'REQUEST_LIST_BY_CODE',
+                        code: code,
+                        senderDevice: DEVICE_ID
+                    }), { qos: 1 });
+                } catch (eMqttReq) {}
+            }
+
+            if (syncChannel) {
+                try {
+                    syncChannel.postMessage({
+                        type: 'REQUEST_LIST_BY_CODE',
+                        code: code,
+                        senderTab: TAB_INSTANCE_ID
+                    });
+                } catch (eBc) {}
+            }
+
+            initBackgroundCloudSync().then(function(ok) {
+                if (!ok) {
+                    finishJoin(null);
+                    return;
+                }
+                var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', code);
+                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                    if (snap && snap.exists()) {
+                        finishJoin(snap.data());
+                    } else {
+                        finishJoin(null);
+                    }
+                }).catch(function() {
+                    finishJoin(null);
+                });
+            });
+        }
+
+        document.getElementById('join-list-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var rawVal = document.getElementById('join-list-code-input').value;
+            joinSharedListByCode(rawVal);
+        });
+
+        document.getElementById('rename-list-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var activeList = getActiveList();
+            if (!activeList || !isCurrentUserListAdmin(activeList)) return;
+            var newName = document.getElementById('rename-list-input').value.trim();
+            if (!newName) return;
+            activeList.name = newName;
+            closeModal('rename-modal');
+            commitState();
+            showToast('Liste renommée');
+        });
+
+        // 15. Boot Application Immediately (Zero blocking network calls)
+        function bootPanierPartage() {
+            renderApp();
+            initMqttRelay();
+            startRealtimeHeartbeat();
+
+            try {
+                var urlParams = new URLSearchParams(window.location.search);
+                var joinParam = urlParams.get('join');
+                if (joinParam) {
+                    if (window.history && window.history.replaceState) {
+                        window.history.replaceState({}, document.title, window.location.pathname);
+                    }
+                    joinSharedListByCode(joinParam);
+                }
+            } catch (eUrl) {}
+
+            initBackgroundCloudSync();
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', bootPanierPartage);
+        } else {
+            bootPanierPartage();
+        }
+    </script>
+</body>
+</html>
