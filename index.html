@@ -72,25 +72,25 @@
                             PanierPartagé
                         </h1>
                         <p class="text-[11px] text-emerald-600 font-semibold mt-0.5 flex items-center gap-1">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
-                            <span>Foyer synchronisé</span>
-                        </p>
-                    </div>
-                </div>
-
-                <!-- Right Controls: Active User Pill + Foyer/Partage Button -->
+                <!-- Right Controls: Active User Pill + Quick Edit Pencil + Foyer/Partage Button -->
                 <div class="flex items-center gap-1.5 shrink-0">
-                    <!-- Quick Active User Switcher Pill -->
-                    <button type="button" onclick="cycleOrOpenAccountModal()" title="Changer d'utilisateur ou gérer le foyer"
-                        class="tap-target flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-full bg-slate-100 active:bg-slate-200 border border-slate-200/80 transition">
-                        <span id="header-user-avatar" class="w-6 h-6 rounded-full text-white text-[11px] font-bold flex items-center justify-center shrink-0" style="background-color:#059669">
-                            CA
-                        </span>
-                        <span id="header-user-name" class="text-xs font-bold text-slate-800 max-w-[76px] truncate">
-                            Camille
-                        </span>
-                        <span class="text-[10px] text-slate-400">▼</span>
-                    </button>
+                    <!-- Quick Active User Switcher Pill & Direct Profile Edit -->
+                    <div class="flex items-center rounded-full bg-slate-100 border border-slate-200/80 p-0.5">
+                        <button type="button" onclick="openAccountModal(false)" title="Changer d'utilisateur ou gérer le foyer"
+                            class="h-9 flex items-center gap-1.5 pl-1.5 pr-2 rounded-full active:bg-slate-200 transition">
+                            <span id="header-user-avatar" class="w-6 h-6 rounded-full text-white text-[11px] font-bold flex items-center justify-center shrink-0" style="background-color:#059669">
+                                CA
+                            </span>
+                            <span id="header-user-name" class="text-xs font-bold text-slate-800 max-w-[72px] truncate">
+                                Camille
+                            </span>
+                            <span class="text-[10px] text-slate-400">▼</span>
+                        </button>
+                        <button type="button" onclick="openAccountModal(true)" title="Modifier mon nom et ma couleur" aria-label="Modifier mon profil"
+                            class="w-8 h-8 rounded-full bg-white active:bg-emerald-50 text-slate-600 hover:text-emerald-700 flex items-center justify-center text-xs shadow-2xs border border-slate-200/60 transition">
+                            ✏️
+                        </button>
+                    </div>
 
                     <!-- Foyer / Partage Button -->
                     <button type="button" onclick="openShareModal()"
@@ -277,22 +277,43 @@
     </main>
 
     <!-- =========================================================
-         BOTTOM SHEET / MODAL 1: COMPTE & MEMBRES DU FOYER
+         BOTTOM SHEET / MODAL 1: COMPTE, PROFIL & MEMBRES DU FOYER
     ========================================================== -->
     <div id="account-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
         <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl animate-sheet max-h-[90dvh] overflow-y-auto">
             <div class="flex items-center justify-between mb-4">
                 <div>
-                    <h3 class="font-extrabold text-lg text-slate-900">Compte & Membres du foyer</h3>
-                    <p class="text-xs text-slate-500">Changez d'utilisateur actif ou ajoutez un membre</p>
+                    <h3 class="font-extrabold text-lg text-slate-900">Compte, Profil & Foyer</h3>
+                    <p class="text-xs text-slate-500">Modifiez votre nom, votre couleur ou changez d'utilisateur</p>
                 </div>
                 <button type="button" onclick="closeModal('account-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
             </div>
 
+            <!-- Dedicated Active Profile Edit Card -->
+            <form id="edit-active-profile-form" class="p-3.5 rounded-2xl bg-emerald-50/75 border border-emerald-200/90 mb-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <label for="edit-active-user-name" class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+                        ✏️ Mon profil connecté
+                    </label>
+                    <span class="text-[10px] font-bold text-emerald-700 bg-white/80 px-2 py-0.5 rounded-full">Actif</span>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" id="edit-active-user-name" required maxlength="24" placeholder="Votre prénom ou pseudo"
+                        class="flex-1 h-11 px-3.5 rounded-xl bg-white border border-emerald-200 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600">
+                    <button type="submit" class="h-11 px-4 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-xs font-extrabold shrink-0 shadow-2xs">
+                        Enregistrer
+                    </button>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-0.5">
+                    <span class="text-[11px] font-semibold text-emerald-900">Couleur :</span>
+                    <div id="active-profile-colors" class="flex items-center gap-1.5 flex-wrap"></div>
+                </div>
+            </form>
+
             <!-- List of Household Users on this Account -->
             <div class="mb-4">
                 <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
-                    Qui utilise le téléphone actuellement ?
+                    Membres du foyer (toucher pour basculer ou ✏️ pour renommer)
                 </label>
                 <div id="account-members-list" class="space-y-2"></div>
             </div>
@@ -303,13 +324,13 @@
                     Ajouter une personne sur ce compte
                 </label>
                 <div class="flex gap-2">
-                    <input type="text" id="new-member-name" required maxlength="20" placeholder="Prénom (ex: Lucas, Maman...)"
+                    <input type="text" id="new-member-name" required maxlength="24" placeholder="Prénom (ex: Lucas, Maman...)"
                         class="flex-1 h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium outline-none focus:border-emerald-500">
-                    <button type="submit" class="h-11 px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0">
+                    <button type="submit" class="h-11 px-4 rounded-xl bg-slate-900 text-white text-xs font-bold shrink-0">
                         + Ajouter
                     </button>
                 </div>
-                <div id="new-member-colors" class="flex items-center gap-2"></div>
+                <div id="new-member-colors" class="flex items-center gap-2 flex-wrap"></div>
             </form>
         </div>
     </div>
@@ -557,7 +578,9 @@
             { id: 'amber',   bg: '#d97706', light: '#fef3c7', text: '#92400e' },
             { id: 'rose',    bg: '#e11d48', light: '#ffe4e6', text: '#9f1239' },
             { id: 'violet',  bg: '#7c3aed', light: '#ede9fe', text: '#5b21b6' },
-            { id: 'cyan',    bg: '#0891b2', light: '#cffafe', text: '#155e75' }
+            { id: 'cyan',    bg: '#0891b2', light: '#cffafe', text: '#155e75' },
+            { id: 'orange',  bg: '#ea580c', light: '#ffedd5', text: '#9a3412' },
+            { id: 'indigo',  bg: '#4f46e5', light: '#e0e7ff', text: '#3730a3' }
         ];
 
         var LIST_ICONS = ['🛒', '🥗', '🥩', '🐟', '🏠', '🎉', '👶', '🐾', '🏕️', '🍷', '🥐', '💊'];
@@ -705,6 +728,9 @@
         var collapsedRayons = {};
         var categoryModalTargetItemId = null; // null = form, otherwise itemId
         var assignModalTargetItemId = null;
+        var editingMemberId = null;
+        var editingMemberColor = 'emerald';
+        var selectedActiveProfileColor = 'emerald';
         var selectedNewMemberColor = 'amber';
         var selectedNewListIcon = '🛒';
 
@@ -1006,33 +1032,160 @@
 
         // 11. Account & Household Multi-User Management
         window.cycleOrOpenAccountModal = function() {
-            openAccountModal();
+            openAccountModal(false);
         };
 
-        window.openAccountModal = function() {
+        window.openAccountModal = function(focusActiveInput) {
+            var activeUser = getActiveUser();
+            selectedActiveProfileColor = activeUser.colorId || 'emerald';
+
+            var nameInput = document.getElementById('edit-active-user-name');
+            if (nameInput) {
+                nameInput.value = activeUser.name;
+            }
+            renderActiveProfileColorPicker();
+            renderAccountMembersList();
+            renderNewMemberColorPicker();
+            openModal('account-modal');
+
+            if (focusActiveInput && nameInput) {
+                setTimeout(function() {
+                    nameInput.focus();
+                    nameInput.select();
+                }, 60);
+            }
+        };
+
+        function renderActiveProfileColorPicker() {
+            var container = document.getElementById('active-profile-colors');
+            if (!container) return;
+            container.innerHTML = AVATAR_COLORS.map(function(c) {
+                var active = c.id === selectedActiveProfileColor;
+                return '<button type="button" onclick="selectActiveProfileColor(\'' + c.id + '\')" ' +
+                    'class="w-6 h-6 rounded-full transition ' + (active ? 'ring-2 ring-offset-2 ring-slate-900 scale-110' : 'opacity-75') + '" ' +
+                    'style="background-color:' + c.bg + '"></button>';
+            }).join('');
+        }
+
+        window.selectActiveProfileColor = function(cid) {
+            selectedActiveProfileColor = cid;
+            renderActiveProfileColorPicker();
+        };
+
+        document.getElementById('edit-active-profile-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var activeUser = getActiveUser();
+            var input = document.getElementById('edit-active-user-name');
+            var newName = input ? input.value.trim() : '';
+            if (!activeUser || !newName) return;
+
+            activeUser.name = newName;
+            activeUser.colorId = selectedActiveProfileColor;
+            renderAccountMembersList();
+            commitState();
+            showToast('Profil mis à jour : ' + newName);
+        });
+
+        function renderAccountMembersList() {
             var activeUser = getActiveUser();
             var listEl = document.getElementById('account-members-list');
+            if (!listEl) return;
 
             listEl.innerHTML = appState.users.map(function(u) {
                 var c = getColor(u.colorId);
                 var isCurrent = u.id === activeUser.id;
-                return '<div class="flex items-center justify-between p-2.5 rounded-xl border ' +
-                    (isCurrent ? 'bg-emerald-50/80 border-emerald-300' : 'bg-slate-50 border-slate-200/70') + '">' +
-                    '<button type="button" onclick="switchActiveUser(\'' + u.id + '\')" class="flex items-center gap-2.5 flex-1 text-left">' +
+                var isEditing = editingMemberId === u.id;
+
+                if (isEditing) {
+                    var colorDots = AVATAR_COLORS.map(function(col) {
+                        var activeCol = col.id === editingMemberColor;
+                        return '<button type="button" onclick="selectInlineMemberColor(\'' + col.id + '\')" ' +
+                            'class="w-6 h-6 rounded-full transition ' + (activeCol ? 'ring-2 ring-offset-1 ring-slate-900 scale-110' : 'opacity-75') + '" ' +
+                            'style="background-color:' + col.bg + '"></button>';
+                    }).join('');
+
+                    return '<div class="p-3 rounded-xl border border-slate-300 bg-slate-50 space-y-2.5">' +
+                        '<div class="flex items-center gap-2">' +
+                            '<input type="text" id="inline-member-name-input" maxlength="24" value="' + escapeHtml(u.name) + '" ' +
+                                'onkeydown="if(event.key===\'Enter\'){event.preventDefault();saveInlineMemberEdit(\'' + u.id + '\');}" ' +
+                                'class="flex-1 h-10 px-3 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500">' +
+                            '<button type="button" onclick="saveInlineMemberEdit(\'' + u.id + '\')" class="h-10 px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold">OK</button>' +
+                            '<button type="button" onclick="cancelInlineMemberEdit()" class="h-10 px-2.5 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold">✕</button>' +
+                        '</div>' +
+                        '<div class="flex items-center gap-1.5 flex-wrap">' + colorDots + '</div>' +
+                    '</div>';
+                }
+
+                return '<div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ' +
+                    (isCurrent ? 'bg-emerald-50/70 border-emerald-300' : 'bg-slate-50 border-slate-200/70') + '">' +
+                    '<button type="button" onclick="switchActiveUser(\'' + u.id + '\')" class="flex items-center gap-2.5 flex-1 min-w-0 text-left">' +
                         '<span class="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0" style="background-color:' + c.bg + '">' + getInitials(u.name) + '</span>' +
-                        '<div>' +
-                            '<p class="text-xs font-extrabold text-slate-900">' + escapeHtml(u.name) + (isCurrent ? ' <span class="text-emerald-600">(Actif)</span>' : '') + '</p>' +
-                            '<p class="text-[11px] text-slate-500">' + (isCurrent ? 'Utilisateur connecté' : 'Toucher pour basculer sur ce profil') + '</p>' +
+                        '<div class="min-w-0">' +
+                            '<p class="text-xs font-extrabold text-slate-900 truncate">' + escapeHtml(u.name) + (isCurrent ? ' <span class="text-emerald-600">(Actif)</span>' : '') + '</p>' +
+                            '<p class="text-[11px] text-slate-500 truncate">' + (isCurrent ? 'Utilisateur connecté' : 'Toucher pour utiliser ce profil') + '</p>' +
                         '</div>' +
                     '</button>' +
-                    (appState.users.length > 1 && !isCurrent
-                        ? '<button type="button" onclick="removeAccountMember(\'' + u.id + '\')" class="p-2 text-slate-400 hover:text-rose-600 text-xs">🗑️</button>'
-                        : '') +
+                    '<div class="flex items-center gap-1 shrink-0">' +
+                        '<button type="button" onclick="startInlineMemberEdit(\'' + u.id + '\')" title="Renommer ou changer la couleur" ' +
+                            'class="w-8 h-8 rounded-lg bg-white border border-slate-200/80 text-slate-600 hover:text-emerald-700 flex items-center justify-center text-xs">' +
+                            '✏️' +
+                        '</button>' +
+                        (appState.users.length > 1 && !isCurrent
+                            ? '<button type="button" onclick="removeAccountMember(\'' + u.id + '\')" title="Supprimer ce membre" class="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 flex items-center justify-center text-xs">🗑️</button>'
+                            : '') +
+                    '</div>' +
                 '</div>';
             }).join('');
+        }
 
-            renderNewMemberColorPicker();
-            openModal('account-modal');
+        window.startInlineMemberEdit = function(uid) {
+            var u = getUserById(uid);
+            if (!u) return;
+            editingMemberId = uid;
+            editingMemberColor = u.colorId || 'emerald';
+            renderAccountMembersList();
+            setTimeout(function() {
+                var inp = document.getElementById('inline-member-name-input');
+                if (inp) {
+                    inp.focus();
+                    inp.select();
+                }
+            }, 40);
+        };
+
+        window.selectInlineMemberColor = function(cid) {
+            editingMemberColor = cid;
+            renderAccountMembersList();
+        };
+
+        window.cancelInlineMemberEdit = function() {
+            editingMemberId = null;
+            renderAccountMembersList();
+        };
+
+        window.saveInlineMemberEdit = function(uid) {
+            var inp = document.getElementById('inline-member-name-input');
+            var newName = inp ? inp.value.trim() : '';
+            if (!newName) return;
+            var u = getUserById(uid);
+            if (u) {
+                u.name = newName;
+                u.colorId = editingMemberColor;
+            }
+            editingMemberId = null;
+
+            // Sync top card if the edited user is the currently active user
+            var activeUser = getActiveUser();
+            if (activeUser && activeUser.id === uid) {
+                selectedActiveProfileColor = activeUser.colorId;
+                var topInput = document.getElementById('edit-active-user-name');
+                if (topInput) topInput.value = activeUser.name;
+                renderActiveProfileColorPicker();
+            }
+
+            renderAccountMembersList();
+            commitState();
+            showToast('Membre mis à jour : ' + newName);
         };
 
         function renderNewMemberColorPicker() {
@@ -1052,6 +1205,7 @@
 
         window.switchActiveUser = function(uid) {
             appState.activeUserId = uid;
+            editingMemberId = null;
             var u = getUserById(uid);
             closeModal('account-modal');
             commitState();
@@ -1063,7 +1217,7 @@
             for (var i = 0; i < appState.lists.length; i++) {
                 appState.lists[i].memberIds = appState.lists[i].memberIds.filter(function(id) { return id !== uid; });
             }
-            openAccountModal();
+            openAccountModal(false);
             commitState();
         };
 
@@ -1089,7 +1243,7 @@
 
             input.value = '';
             selectedNewMemberColor = AVATAR_COLORS[appState.users.length % AVATAR_COLORS.length].id;
-            openAccountModal();
+            openAccountModal(false);
             commitState();
             showToast(name + ' ajouté au foyer !');
         });
