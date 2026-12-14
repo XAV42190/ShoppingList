@@ -2,496 +2,556 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>PanierPartagé — Listes de courses collaboratives</title>
-    <!-- Tailwind CSS -->
+    <!-- Tailwind CSS CDN (non-blocking visual enhancement; fallback CSS below guarantees instant layout) -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Google Fonts: Inter & Plus Jakarta Sans -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
     <style>
-        body {
-            font-family: 'Inter', sans-serif;
-            background-color: #f8fafc;
-            color: #0f172a;
+        /* Fallback & Mobile-First Base Styles (works even on slow mobile networks) */
+        *, *::before, *::after {
+            box-sizing: border-box;
             -webkit-tap-highlight-color: transparent;
         }
-        h1, h2, h3, .font-display {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+        html, body {
+            margin: 0;
+            padding: 0;
+            min-height: 100dvh;
+            background-color: #f8fafc;
+            color: #0f172a;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow-x: hidden;
         }
-        /* Custom scrollbar */
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
         }
-        ::-webkit-scrollbar-track {
-            background: transparent;
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
         }
-        ::-webkit-scrollbar-thumb {
-            background: #cbd5e1;
-            border-radius: 9999px;
+        .tap-target {
+            min-height: 44px;
+            min-width: 44px;
         }
-        ::-webkit-scrollbar-thumb:hover {
-            background: #94a3b8;
-        }
-        /* Smooth transitions */
-        .item-enter {
-            animation: slideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        @keyframes slideIn {
-            from { opacity: 0; transform: translateY(8px); }
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(14px); }
             to { opacity: 1; transform: translateY(0); }
         }
-        .checkbox-pop:active {
+        .animate-sheet {
+            animation: slideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .check-pop:active {
             transform: scale(0.88);
         }
     </style>
 </head>
-<body class="min-h-screen flex flex-col bg-slate-50 text-slate-900 selection:bg-emerald-100 selection:text-emerald-900">
+<body class="bg-slate-50 text-slate-900 flex flex-col min-h-[100dvh] selection:bg-emerald-100">
 
-    <!-- Toast Notification Container -->
-    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
-
-    <!-- Loading Overlay -->
-    <div id="loading-screen" class="fixed inset-0 z-50 bg-slate-50 flex flex-col items-center justify-center transition-opacity duration-300">
-        <div class="w-14 h-14 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/20 mb-4 animate-bounce">
-            <i data-lucide="shopping-bag" class="w-7 h-7"></i>
-        </div>
-        <h2 class="font-display font-bold text-xl text-slate-800">PanierPartagé</h2>
-        <p class="text-sm text-slate-500 mt-1">Synchronisation de vos listes...</p>
+    <!-- Error Banner (only visible if an unexpected JS error occurs) -->
+    <div id="global-error-banner" class="hidden bg-rose-600 text-white text-xs px-4 py-2 font-medium flex items-center justify-between">
+        <span id="global-error-text"></span>
+        <button type="button" onclick="this.parentElement.classList.add('hidden')" class="underline ml-2">Fermer</button>
     </div>
 
-    <!-- Onboarding / Profile Setup Modal (First time or editing profile) -->
-    <div id="profile-modal" class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 item-enter">
-            <div class="flex items-center justify-between mb-6">
-                <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                        <i data-lucide="user-check" class="w-5 h-5"></i>
-                    </div>
-                    <div>
-                        <h3 class="font-display font-bold text-lg text-slate-900" id="profile-modal-title">Votre Profil</h3>
-                        <p class="text-xs text-slate-500">Visible par les membres de vos listes</p>
-                    </div>
-                </div>
-                <button id="close-profile-btn" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition hidden">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
-            </div>
+    <!-- Toast Container -->
+    <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"></div>
 
-            <form id="profile-form" class="space-y-5">
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Prénom ou Pseudo</label>
-                    <input type="text" id="profile-name-input" required maxlength="24" placeholder="Ex: Camille, Thomas, Maman..."
-                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition text-slate-900 font-medium">
-                </div>
-
-                <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-2">Couleur de votre badge</label>
-                    <div id="color-picker" class="grid grid-cols-6 gap-2.5">
-                        <!-- Colors injected by JS -->
+    <!-- =========================================================
+         TOP MOBILE-FIRST HEADER
+    ========================================================== -->
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
+        <div class="max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 pb-2.5">
+            <!-- Row 1: Brand + Active User Switcher + Share/Household Button -->
+            <div class="flex items-center justify-between gap-2">
+                <!-- Brand -->
+                <div class="flex items-center gap-2 min-w-0">
+                    <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
+                        🛒
+                    </div>
+                    <div class="min-w-0">
+                        <h1 class="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 leading-none truncate">
+                            PanierPartagé
+                        </h1>
+                        <p class="text-[11px] text-emerald-600 font-semibold mt-0.5 flex items-center gap-1">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
+                            <span>Foyer synchronisé</span>
+                        </p>
                     </div>
                 </div>
 
-                <div class="pt-2">
-                    <button type="submit" class="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2">
-                        <span>Enregistrer et continuer</span>
-                        <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                <!-- Right Controls: Active User Pill + Foyer/Partage Button -->
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <!-- Quick Active User Switcher Pill -->
+                    <button type="button" onclick="cycleOrOpenAccountModal()" title="Changer d'utilisateur ou gérer le foyer"
+                        class="tap-target flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-full bg-slate-100 active:bg-slate-200 border border-slate-200/80 transition">
+                        <span id="header-user-avatar" class="w-6 h-6 rounded-full text-white text-[11px] font-bold flex items-center justify-center shrink-0" style="background-color:#059669">
+                            CA
+                        </span>
+                        <span id="header-user-name" class="text-xs font-bold text-slate-800 max-w-[76px] truncate">
+                            Camille
+                        </span>
+                        <span class="text-[10px] text-slate-400">▼</span>
+                    </button>
+
+                    <!-- Foyer / Partage Button -->
+                    <button type="button" onclick="openShareModal()"
+                        class="tap-target px-3 py-1.5 rounded-full bg-slate-900 active:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition">
+                        <span>👥</span>
+                        <span class="hidden sm:inline">Foyer / Partage</span>
+                        <span class="sm:hidden">Partage</span>
                     </button>
                 </div>
-            </form>
-
-            <!-- Account Switcher / Simulation helper -->
-            <div class="mt-6 pt-5 border-t border-slate-100">
-                <p class="text-xs text-slate-400 mb-2 flex items-center gap-1.5">
-                    <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-600"></i>
-                    <span>Identifiant unique : <code id="display-user-uid" class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-600 select-all">...</code></span>
-                </p>
             </div>
+
+            <!-- Row 2: Horizontal Touch Lists Selector + New / Join -->
+            <div class="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <div id="lists-tabs" class="flex items-center gap-1.5 shrink-0"></div>
+
+                <button type="button" onclick="openListModal('create')"
+                    class="shrink-0 h-9 px-3 rounded-full bg-emerald-50 active:bg-emerald-100 text-emerald-700 border border-emerald-200/80 text-xs font-bold flex items-center gap-1 transition">
+                    <span>+ Liste</span>
+                </button>
+
+                <button type="button" onclick="openListModal('join')"
+                    class="shrink-0 h-9 px-3 rounded-full bg-white active:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold flex items-center gap-1 transition">
+                    <span>🔑 Rejoindre</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- =========================================================
+         MAIN MOBILE WORKSPACE
+    ========================================================== -->
+    <main class="flex-1 max-w-3xl w-full mx-auto px-3.5 sm:px-6 pt-3 pb-24">
+
+        <!-- Empty State (if all lists were deleted) -->
+        <div id="empty-list-state" class="hidden py-16 text-center bg-white rounded-3xl border border-slate-200/80 p-6 mt-4">
+            <div class="text-4xl mb-3">🛍️</div>
+            <h2 class="font-bold text-lg text-slate-900">Aucune liste active</h2>
+            <p class="text-xs text-slate-500 mt-1 mb-5">Créez une liste de courses ou rejoignez celle de votre foyer avec un code.</p>
+            <div class="flex justify-center gap-2.5">
+                <button type="button" onclick="openListModal('create')" class="tap-target px-4 py-2.5 bg-emerald-600 text-white text-xs font-bold rounded-xl">
+                    + Créer une liste
+                </button>
+                <button type="button" onclick="openListModal('join')" class="tap-target px-4 py-2.5 bg-slate-100 text-slate-800 text-xs font-bold rounded-xl">
+                    🔑 Rejoindre (code)
+                </button>
+            </div>
+        </div>
+
+        <!-- Active List Workspace -->
+        <div id="active-list-workspace" class="space-y-3.5">
+
+            <!-- List Summary & Progress Card -->
+            <section class="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 shadow-2xs">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span id="active-list-icon" class="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-xl shrink-0">🛒</span>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <h2 id="active-list-title" class="font-extrabold text-base sm:text-lg text-slate-900 truncate">
+                                    Courses de la semaine
+                                </h2>
+                                <button type="button" onclick="openRenameModal()" title="Renommer" class="p-1 text-slate-400 hover:text-slate-700 text-xs">
+                                    ✏️
+                                </button>
+                            </div>
+                            <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                                <button type="button" onclick="copyCurrentListCode()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-mono text-[11px] font-bold">
+                                    <span>Code :</span>
+                                    <span id="active-list-code">SHOP-4829</span>
+                                    <span>📋</span>
+                                </button>
+                                <span id="active-members-count" class="text-[11px] text-slate-500 font-medium">3 membres</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button type="button" onclick="confirmDeleteCurrentList()" title="Supprimer cette liste"
+                        class="p-2 text-slate-400 hover:text-rose-600 rounded-xl active:bg-rose-50 transition text-sm shrink-0">
+                        🗑️
+                    </button>
+                </div>
+
+                <!-- Progress Bar -->
+                <div class="mt-3 pt-2.5 border-t border-slate-100">
+                    <div class="flex items-center justify-between text-xs font-semibold mb-1.5">
+                        <span id="progress-label" class="text-slate-600">0 / 0 articles récupérés</span>
+                        <span id="progress-pct" class="text-emerald-600 font-bold">0%</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div id="progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+
+                    <!-- Per-Member Remaining Chips -->
+                    <div id="member-chips-strip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2.5 pt-0.5"></div>
+                </div>
+            </section>
+
+            <!-- Thumb-Friendly Add Product Form -->
+            <section class="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs">
+                <form id="add-item-form" class="space-y-2.5">
+                    <!-- Line 1: Product Name + Auto-detected Category Badge -->
+                    <div class="flex items-center gap-2 bg-slate-50 border border-slate-200/80 focus-within:border-emerald-500 focus-within:bg-white rounded-xl px-3 py-2 transition">
+                        <span class="text-emerald-600 font-bold text-base shrink-0">+</span>
+                        <input type="text" id="item-name-input" required autocomplete="off"
+                            placeholder="Ajouter un produit (ex: Poulet, Saumon, Lait...)"
+                            class="flex-1 min-w-0 bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none">
+                        <!-- Clickable detected category pill -->
+                        <button type="button" id="detected-cat-btn" onclick="openCategoryPickerForForm()"
+                            class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition border border-black/5"
+                            style="background-color:#fee2e2; color:#991b1b;">
+                            <span id="detected-cat-emoji">🥩</span>
+                            <span id="detected-cat-short" class="max-w-[90px] truncate">Boucherie</span>
+                        </button>
+                    </div>
+
+                    <!-- Line 2: Compact Qty + Assignee Selector + Big Add Button -->
+                    <div class="grid grid-cols-12 gap-2">
+                        <input type="text" id="item-qty-input" maxlength="20" placeholder="Qté (2 kg)"
+                            class="col-span-4 h-11 px-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white outline-none">
+
+                        <select id="item-assignee-select" aria-label="Qui le prend ?"
+                            class="col-span-5 h-11 px-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-xs sm:text-sm font-semibold text-emerald-950 focus:border-emerald-500 outline-none truncate">
+                            <option value="">👤 Qui le prend ?</option>
+                        </select>
+
+                        <button type="submit"
+                            class="col-span-3 h-11 bg-emerald-600 active:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition flex items-center justify-center">
+                            Ajouter
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- Horizontal Touch Filters & View Mode Bar -->
+            <section class="space-y-2">
+                <div id="filter-pills-row" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+                <div class="flex items-center justify-between gap-2">
+                    <!-- Category filter select -->
+                    <select id="category-filter-select" onchange="setCategoryFilter(this.value)" aria-label="Filtrer par rayon"
+                        class="h-9 px-3 rounded-xl bg-white border border-slate-200/80 text-xs font-semibold text-slate-700 outline-none max-w-[200px] truncate">
+                        <option value="all">🏷️ Tous les rayons (16)</option>
+                    </select>
+
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="toggleGroupByRayon()"
+                            class="h-9 px-3 rounded-xl bg-white border border-slate-200/80 text-xs font-semibold text-slate-700 active:bg-slate-100 flex items-center gap-1">
+                            <span>🗂️</span>
+                            <span id="group-mode-label">Par rayon</span>
+                        </button>
+
+                        <button type="button" id="clear-checked-btn" onclick="confirmClearChecked()"
+                            class="hidden h-9 px-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200/70 text-xs font-bold active:bg-rose-100">
+                            🧹 Nettoyer
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Pending Shopping Items -->
+            <section id="pending-items-section" class="space-y-3"></section>
+
+            <!-- Checked / Validated Items -->
+            <section id="checked-items-section" class="hidden pt-2">
+                <div class="flex items-center justify-between mb-2 px-1">
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                        ✅ Dans le panier (<span id="checked-items-count">0</span>)
+                    </h3>
+                </div>
+                <div id="checked-items-container" class="bg-white/85 rounded-2xl border border-slate-200/70 divide-y divide-slate-100 overflow-hidden"></div>
+            </section>
+
+            <!-- Empty Filter Message -->
+            <div id="empty-filter-state" class="hidden py-12 text-center bg-white rounded-2xl border border-slate-200/70 p-5">
+                <div class="text-3xl mb-2">🧺</div>
+                <p class="text-sm font-bold text-slate-800">Aucun article dans cette vue</p>
+                <p class="text-xs text-slate-400 mt-1">Ajoutez un produit ci-dessus ou réinitialisez les filtres.</p>
+                <button type="button" onclick="resetAllFilters()" class="mt-3 px-3.5 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700">
+                    Afficher toute la liste
+                </button>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 1: COMPTE & MEMBRES DU FOYER
+    ========================================================== -->
+    <div id="account-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl animate-sheet max-h-[90dvh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 class="font-extrabold text-lg text-slate-900">Compte & Membres du foyer</h3>
+                    <p class="text-xs text-slate-500">Changez d'utilisateur actif ou ajoutez un membre</p>
+                </div>
+                <button type="button" onclick="closeModal('account-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
+            </div>
+
+            <!-- List of Household Users on this Account -->
+            <div class="mb-4">
+                <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                    Qui utilise le téléphone actuellement ?
+                </label>
+                <div id="account-members-list" class="space-y-2"></div>
+            </div>
+
+            <!-- Add a New Member to Account & Active List -->
+            <form id="add-account-member-form" class="pt-4 border-t border-slate-100 space-y-3">
+                <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Ajouter une personne sur ce compte
+                </label>
+                <div class="flex gap-2">
+                    <input type="text" id="new-member-name" required maxlength="20" placeholder="Prénom (ex: Lucas, Maman...)"
+                        class="flex-1 h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium outline-none focus:border-emerald-500">
+                    <button type="submit" class="h-11 px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0">
+                        + Ajouter
+                    </button>
+                </div>
+                <div id="new-member-colors" class="flex items-center gap-2"></div>
+            </form>
         </div>
     </div>
 
-    <!-- Modal: Create or Join List -->
-    <div id="list-modal" class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 item-enter">
-            <div class="flex items-center justify-between mb-5">
-                <h3 class="font-display font-bold text-xl text-slate-900">Ajouter une liste</h3>
-                <button onclick="closeModal('list-modal')" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition">
-                    <i data-lucide="x" class="w-5 h-5"></i>
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 2: PARTAGER / REJOINDRE
+    ========================================================== -->
+    <div id="share-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl animate-sheet max-h-[90dvh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 class="font-extrabold text-lg text-slate-900">Partager & Collaborer</h3>
+                    <p id="share-list-subtitle" class="text-xs text-slate-500">Liste active</p>
+                </div>
+                <button type="button" onclick="closeModal('share-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
+            </div>
+
+            <!-- Invite Code Card -->
+            <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-4">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 block mb-1">
+                    Code d'invitation de cette liste
+                </span>
+                <div class="flex items-center justify-between gap-2">
+                    <code id="share-code-display" class="font-mono text-2xl font-black text-emerald-950 tracking-wider">SHOP-4829</code>
+                    <button type="button" onclick="copyCurrentListCode()" class="h-10 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5">
+                        <span>📋</span>
+                        <span>Copier le code</span>
+                    </button>
+                </div>
+                <p class="text-[11px] text-emerald-800/80 mt-2">
+                    Envoyez ce code à un proche pour qu'il rejoigne la liste et coche les articles en direct.
+                </p>
+            </div>
+
+            <!-- Participants on this list -->
+            <div class="mb-4">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block mb-2">
+                    Participants sur cette liste
+                </span>
+                <div id="share-participants-list" class="space-y-1.5"></div>
+            </div>
+
+            <!-- Quick Switch to Account / Add Member -->
+            <button type="button" onclick="closeModal('share-modal'); openAccountModal();"
+                class="w-full h-11 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-center gap-2">
+                <span>👤</span>
+                <span>Gérer les membres du compte / Changer d'utilisateur</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 3: CRÉER OU REJOINDRE UNE LISTE
+    ========================================================== -->
+    <div id="list-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl animate-sheet">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="font-extrabold text-lg text-slate-900">Listes de courses</h3>
+                <button type="button" onclick="closeModal('list-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl mb-4">
+                <button type="button" id="tab-create" onclick="switchListTab('create')" class="h-9 rounded-lg bg-white text-slate-900 text-xs font-bold shadow-2xs">
+                    + Nouvelle liste
+                </button>
+                <button type="button" id="tab-join" onclick="switchListTab('join')" class="h-9 rounded-lg text-slate-600 text-xs font-bold">
+                    🔑 Rejoindre (Code)
                 </button>
             </div>
 
-            <!-- Tabs -->
-            <div class="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl mb-6">
-                <button type="button" id="tab-create-btn" onclick="switchListModalTab('create')" class="py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition">
-                    Créer une liste
-                </button>
-                <button type="button" id="tab-join-btn" onclick="switchListModalTab('join')" class="py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">
-                    Rejoindre (Code)
-                </button>
-            </div>
-
-            <!-- Create Form -->
-            <form id="create-list-form" class="space-y-4">
+            <form id="create-list-form" class="space-y-3.5">
                 <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Nom de la liste</label>
-                    <input type="text" id="new-list-name" required maxlength="35" placeholder="Ex: Courses de la semaine, Barbecue..."
-                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Nom de la liste</label>
+                    <input type="text" id="create-list-name" required maxlength="32" placeholder="Ex: Barbecue samedi, Pharmacie..."
+                        class="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium outline-none focus:border-emerald-500">
                 </div>
                 <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Icône</label>
-                    <div id="list-icon-picker" class="grid grid-cols-6 gap-2">
-                        <!-- Icons injected by JS -->
-                    </div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Icône</label>
+                    <div id="create-list-icons" class="grid grid-cols-6 gap-1.5"></div>
                 </div>
-                <button type="submit" class="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition mt-2">
-                    Créer la liste partagée
+                <button type="submit" class="w-full h-11 rounded-xl bg-emerald-600 text-white text-sm font-bold shadow-xs">
+                    Créer la liste
                 </button>
             </form>
 
-            <!-- Join Form -->
-            <form id="join-list-form" class="space-y-4 hidden">
+            <form id="join-list-form" class="space-y-3.5 hidden">
                 <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Code d'invitation</label>
-                    <input type="text" id="join-code-input" required maxlength="12" placeholder="Ex: SHOP-4829"
-                        class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none transition uppercase font-mono text-center text-lg tracking-wider">
-                    <p class="text-xs text-slate-500 mt-2">Demandez le code à 4 chiffres à un membre ayant déjà accès à la liste.</p>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Saisir un code d'invitation</label>
+                    <input type="text" id="join-list-code" required maxlength="12" placeholder="Ex: SHOP-4829"
+                        class="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-center text-lg font-bold uppercase tracking-wider outline-none focus:border-emerald-500">
+                    <p class="text-[11px] text-slate-500 mt-1.5">
+                        Astuce : saisissez un code partagé par un autre utilisateur (ou testez avec un code de liste existante).
+                    </p>
                 </div>
-                <button type="submit" class="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl shadow-md transition mt-2">
+                <button type="submit" class="w-full h-11 rounded-xl bg-slate-900 text-white text-sm font-bold">
                     Rejoindre cette liste
                 </button>
             </form>
         </div>
     </div>
 
-    <!-- Modal: Share & Members -->
-    <div id="share-modal" class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 item-enter">
-            <div class="flex items-center justify-between mb-5">
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 4: CHOISIR UN RAYON (16 RAYONS)
+    ========================================================== -->
+    <div id="category-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-sheet max-h-[85dvh] flex flex-col">
+            <div class="flex items-center justify-between mb-3 shrink-0">
                 <div>
-                    <h3 class="font-display font-bold text-xl text-slate-900">Partager & Membres</h3>
-                    <p class="text-xs text-slate-500" id="share-modal-list-name">Liste</p>
+                    <h3 class="font-extrabold text-base text-slate-900">Choisir un rayon</h3>
+                    <p id="category-modal-subtitle" class="text-xs text-slate-500 truncate">Sélectionnez le rayon correspondant</p>
                 </div>
-                <button onclick="closeModal('share-modal')" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition">
-                    <i data-lucide="x" class="w-5 h-5"></i>
-                </button>
+                <button type="button" onclick="closeModal('category-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
             </div>
-
-            <!-- Invite Code Box -->
-            <div class="bg-emerald-50/80 border border-emerald-200/80 rounded-2xl p-4 mb-6">
-                <span class="text-xs font-semibold uppercase tracking-wider text-emerald-700 block mb-1">Code d'invitation à partager</span>
-                <div class="flex items-center justify-between gap-2">
-                    <code id="share-invite-code" class="font-mono text-2xl font-bold text-emerald-950 tracking-wider">SHOP-0000</code>
-                    <button type="button" onclick="copyInviteCode()" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-xl transition flex items-center gap-1.5 shadow-sm">
-                        <i data-lucide="copy" class="w-4 h-4"></i>
-                        <span>Copier</span>
-                    </button>
-                </div>
-                <p class="text-xs text-emerald-700/80 mt-2">Toute personne possédant ce code peut rejoindre la liste, ajouter des articles et cocher ses achats.</p>
-            </div>
-
-            <!-- Members List -->
-            <div>
-                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Membres ayant accès (<span id="share-members-count">0</span>)</h4>
-                <div id="share-members-list" class="space-y-2.5 max-h-56 overflow-y-auto pr-1">
-                    <!-- Injected by JS -->
-                </div>
-            </div>
+            <div id="category-grid" class="grid grid-cols-2 gap-2 overflow-y-auto pr-0.5 pb-2"></div>
         </div>
     </div>
 
-    <!-- Modal: Quick Reassign Member -->
-    <div id="reassign-modal" class="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-xs w-full p-5 shadow-2xl border border-slate-100 item-enter">
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 5: ASSIGNER UNE PERSONNE (1 TAP)
+    ========================================================== -->
+    <div id="assign-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-sheet">
             <div class="flex items-center justify-between mb-3">
-                <h4 class="font-display font-bold text-base text-slate-900">Qui s'en occupe ?</h4>
-                <button onclick="closeModal('reassign-modal')" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg">
-                    <i data-lucide="x" class="w-4 h-4"></i>
-                </button>
+                <div>
+                    <h3 class="font-extrabold text-base text-slate-900">Qui récupère cet article ?</h3>
+                    <p id="assign-modal-item-name" class="text-xs text-slate-500 truncate">Article</p>
+                </div>
+                <button type="button" onclick="closeModal('assign-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
             </div>
-            <p id="reassign-item-label" class="text-xs text-slate-500 mb-3 truncate font-medium">Article</p>
-            <div id="reassign-options" class="space-y-1.5 max-h-64 overflow-y-auto">
-                <!-- Member buttons injected by JS -->
+            <div id="assign-members-options" class="space-y-1.5 max-h-[55dvh] overflow-y-auto"></div>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 6: RENOMMER LA LISTE
+    ========================================================== -->
+    <div id="rename-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-sheet">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="font-extrabold text-base text-slate-900">Renommer la liste</h3>
+                <button type="button" onclick="closeModal('rename-modal')" class="tap-target rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">✕</button>
+            </div>
+            <form id="rename-list-form" class="space-y-3">
+                <input type="text" id="rename-list-input" required maxlength="32"
+                    class="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold outline-none focus:border-emerald-500">
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="closeModal('rename-modal')" class="h-11 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Annuler</button>
+                    <button type="submit" class="h-11 rounded-xl bg-emerald-600 text-white text-xs font-bold">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         BOTTOM SHEET / MODAL 7: CONFIRMATION
+    ========================================================== -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 bg-slate-900/50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl animate-sheet">
+            <h3 id="confirm-modal-title" class="font-extrabold text-base text-slate-900 mb-1">Confirmer</h3>
+            <p id="confirm-modal-desc" class="text-xs text-slate-500 mb-4">Voulez-vous continuer ?</p>
+            <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="closeModal('confirm-modal')" class="h-11 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Annuler</button>
+                <button type="button" id="confirm-modal-yes" class="h-11 rounded-xl bg-rose-600 text-white text-xs font-bold">Confirmer</button>
             </div>
         </div>
     </div>
 
-    <!-- Modal: Confirm Delete / Clear -->
-    <div id="confirm-modal" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 item-enter">
-            <div class="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-4">
-                <i data-lucide="trash-2" class="w-6 h-6"></i>
-            </div>
-            <h3 id="confirm-title" class="font-display font-bold text-lg text-slate-900 mb-1">Confirmer l'action</h3>
-            <p id="confirm-message" class="text-sm text-slate-500 mb-6">Êtes-vous sûr de vouloir continuer ?</p>
-            <div class="grid grid-cols-2 gap-3">
-                <button onclick="closeModal('confirm-modal')" class="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition">
-                    Annuler
-                </button>
-                <button id="confirm-action-btn" class="py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl transition shadow-sm">
-                    Confirmer
-                </button>
-            </div>
-        </div>
-    </div>
+    <!-- =========================================================
+         STANDARD SYNCHRONOUS SCRIPT (ZERO MODULE IMPORTS, <50ms BOOT)
+    ========================================================== -->
+    <script>
+        // 1. Global Safety Net (never crash silently on mobile WebViews)
+        window.onerror = function(msg) {
+            var banner = document.getElementById('global-error-banner');
+            var txt = document.getElementById('global-error-text');
+            if (banner && txt) {
+                txt.textContent = 'Info : ' + msg;
+                banner.classList.remove('hidden');
+            }
+            return false;
+        };
 
-    <!-- MAIN APP SHELL -->
-    <div class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto">
+        // 2. Safe ID Generator (compatible with old iOS / Android WebViews without crypto.randomUUID)
+        function generateId(prefix) {
+            return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+        }
 
-        <!-- SIDEBAR (Desktop) / TOP DRAWER (Mobile) -->
-        <aside class="w-full lg:w-80 bg-white lg:border-r border-b lg:border-b-0 border-slate-200/80 flex flex-col shrink-0">
-            <!-- Brand & User Header -->
-            <div class="p-4 sm:p-5 flex items-center justify-between border-b border-slate-100">
-                <div class="flex items-center gap-2.5">
-                    <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
-                        <i data-lucide="shopping-bag" class="w-5 h-5"></i>
-                    </div>
-                    <div>
-                        <span class="font-display font-extrabold text-lg tracking-tight text-slate-900 block leading-none">PanierPartagé</span>
-                        <span class="text-[11px] font-medium text-emerald-600 flex items-center gap-1 mt-0.5">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            En direct
-                        </span>
-                    </div>
-                </div>
+        // 3. Protected Storage Layer (localStorage -> sessionStorage -> RAM fallback)
+        window.__MEM_STORE__ = window.__MEM_STORE__ || {};
+        var STORAGE_KEY = 'panier_partage_v3_data';
 
-                <!-- Current User Profile Pill -->
-                <button onclick="openProfileModal()" title="Modifier mon profil" class="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/80 transition border border-slate-200/60">
-                    <span id="header-user-avatar" class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white bg-emerald-600">?</span>
-                    <span id="header-user-name" class="text-xs font-semibold text-slate-700 max-w-[90px] truncate">Profil</span>
-                    <i data-lucide="settings-2" class="w-3.5 h-3.5 text-slate-400"></i>
-                </button>
-            </div>
+        function safeSaveState(dataObj) {
+            var serialized = JSON.stringify(dataObj);
+            window.__MEM_STORE__[STORAGE_KEY] = serialized;
+            try {
+                window.localStorage.setItem(STORAGE_KEY, serialized);
+                return;
+            } catch (e1) {}
+            try {
+                window.sessionStorage.setItem(STORAGE_KEY, serialized);
+            } catch (e2) {}
+        }
 
-            <!-- Lists Section -->
-            <div class="p-4 flex-1 overflow-y-auto">
-                <div class="flex items-center justify-between mb-3 px-1">
-                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Mes Listes</span>
-                    <button onclick="openListModal('create')" class="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition">
-                        <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                        <span>Nouvelle</span>
-                    </button>
-                </div>
+        function safeLoadState() {
+            var raw = null;
+            try {
+                raw = window.localStorage.getItem(STORAGE_KEY);
+            } catch (e1) {}
+            if (!raw) {
+                try {
+                    raw = window.sessionStorage.getItem(STORAGE_KEY);
+                } catch (e2) {}
+            }
+            if (!raw && window.__MEM_STORE__[STORAGE_KEY]) {
+                raw = window.__MEM_STORE__[STORAGE_KEY];
+            }
+            if (raw) {
+                try {
+                    return JSON.parse(raw);
+                } catch (e3) {}
+            }
+            return null;
+        }
 
-                <!-- Horizontal scroll on mobile, vertical list on desktop -->
-                <div id="lists-nav" class="flex lg:flex-col gap-2 overflow-x-auto pb-2 lg:pb-0">
-                    <!-- Lists injected by JS -->
-                </div>
+        // Cross-tab sync protected with try/catch
+        var syncChannel = null;
+        try {
+            if (typeof window.BroadcastChannel !== 'undefined') {
+                syncChannel = new window.BroadcastChannel('panier_partage_mobile_sync');
+                syncChannel.onmessage = function(ev) {
+                    if (ev && ev.data && ev.data.type === 'STATE_UPDATED' && ev.data.state) {
+                        appState = ev.data.state;
+                        renderApp();
+                    }
+                };
+            }
+        } catch (e) {
+            syncChannel = null;
+        }
 
-                <!-- Quick Join Banner on Desktop -->
-                <div class="hidden lg:block mt-6 p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
-                    <p class="text-xs font-semibold text-slate-700 mb-1">Rejoindre un foyer ?</p>
-                    <p class="text-xs text-slate-500 mb-3">Entrez un code d'invitation pour collaborer sur une liste existante.</p>
-                    <button onclick="openListModal('join')" class="w-full py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5 shadow-2xs">
-                        <i data-lucide="key-round" class="w-3.5 h-3.5 text-slate-500"></i>
-                        <span>Saisir un code</span>
-                    </button>
-                </div>
-            </div>
-        </aside>
-
-        <!-- MAIN WORKSPACE -->
-        <main class="flex-1 flex flex-col min-w-0 bg-slate-50/50">
-            
-            <!-- Empty State (No list selected or created) -->
-            <div id="empty-workspace" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center">
-                <div class="w-16 h-16 rounded-3xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-4">
-                    <i data-lucide="list-plus" class="w-8 h-8"></i>
-                </div>
-                <h2 class="font-display font-bold text-xl text-slate-900 mb-2">Aucune liste sélectionnée</h2>
-                <p class="text-sm text-slate-500 max-w-md mb-6">Créez votre première liste de courses ou rejoignez celle de votre foyer avec un code d'invitation.</p>
-                <div class="flex flex-wrap items-center justify-center gap-3">
-                    <button onclick="openListModal('create')" class="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition flex items-center gap-2">
-                        <i data-lucide="plus" class="w-4 h-4"></i>
-                        <span>Créer une liste</span>
-                    </button>
-                    <button onclick="openListModal('join')" class="px-5 py-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-xl transition flex items-center gap-2">
-                        <i data-lucide="users" class="w-4 h-4"></i>
-                        <span>Rejoindre avec un code</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Active List Content -->
-            <div id="active-workspace" class="flex-1 flex flex-col hidden">
-                
-                <!-- Top List Header -->
-                <header class="bg-white border-b border-slate-200/80 px-4 sm:px-8 py-5">
-                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div class="flex items-center gap-3.5">
-                            <div id="active-list-icon" class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl shrink-0">
-                                🛒
-                            </div>
-                            <div>
-                                <div class="flex items-center gap-2.5 flex-wrap">
-                                    <h1 id="active-list-title" class="font-display font-bold text-xl sm:text-2xl text-slate-900">Courses</h1>
-                                    <button onclick="openShareModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-mono font-bold transition" title="Partager ce code">
-                                        <i data-lucide="share-2" class="w-3 h-3"></i>
-                                        <span id="active-list-code">SHOP-0000</span>
-                                    </button>
-                                </div>
-                                <!-- Members Avatars Stack -->
-                                <div class="flex items-center gap-2 mt-1.5">
-                                    <div id="active-members-avatars" class="flex -space-x-2 overflow-hidden">
-                                        <!-- Avatars injected -->
-                                    </div>
-                                    <button onclick="openShareModal()" class="text-xs font-medium text-slate-500 hover:text-emerald-600 transition flex items-center gap-1">
-                                        <span id="active-members-label">1 membre</span>
-                                        <span>• Inviter</span>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Header Actions -->
-                        <div class="flex items-center gap-2 self-end sm:self-center">
-                            <button onclick="openShareModal()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold rounded-xl transition flex items-center gap-2 shadow-xs">
-                                <i data-lucide="user-plus" class="w-4 h-4"></i>
-                                <span>Partager</span>
-                            </button>
-                            <button onclick="confirmDeleteList()" title="Quitter ou supprimer la liste" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition">
-                                <i data-lucide="trash-2" class="w-4 h-4"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Progress & Member Breakdown Bar -->
-                    <div class="mt-5 pt-4 border-t border-slate-100">
-                        <div class="flex items-center justify-between text-xs font-semibold mb-2">
-                            <span class="text-slate-600" id="progress-text">0 / 0 articles récupérés</span>
-                            <span class="text-emerald-600" id="progress-percent">0%</span>
-                        </div>
-                        <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                            <div id="progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-500 ease-out" style="width: 0%"></div>
-                        </div>
-                        <!-- Per-member mini summary -->
-                        <div id="member-stats-strip" class="flex flex-wrap items-center gap-2 mt-3">
-                            <!-- Injected by JS -->
-                        </div>
-                    </div>
-                </header>
-
-                <!-- Add Item Form Bar -->
-                <section class="px-4 sm:px-8 pt-5 pb-2">
-                    <form id="add-item-form" class="bg-white p-3 sm:p-4 rounded-2xl shadow-xs border border-slate-200/90 flex flex-col md:flex-row gap-2.5">
-                        <!-- Product Name -->
-                        <div class="flex-1 flex items-center gap-2 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/70 focus-within:border-emerald-500 focus-within:bg-white transition">
-                            <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-600 shrink-0"></i>
-                            <input type="text" id="item-name-input" required placeholder="Ajouter un produit (ex: Tomates cerises, Lait...)"
-                                class="w-full bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none">
-                        </div>
-
-                        <div class="grid grid-cols-2 sm:flex items-center gap-2">
-                            <!-- Quantity -->
-                            <input type="text" id="item-qty-input" placeholder="Qté (ex: 2 kg)" maxlength="20"
-                                class="w-full sm:w-28 px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200/70 text-sm text-slate-700 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white outline-none transition">
-
-                            <!-- Category -->
-                            <select id="item-category-select" aria-label="Catégorie"
-                                class="w-full sm:w-40 px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200/70 text-sm text-slate-700 focus:border-emerald-500 focus:bg-white outline-none transition cursor-pointer">
-                                <option value="fruits">🥦 Fruits & Légumes</option>
-                                <option value="frais">🧀 Frais & Crèmerie</option>
-                                <option value="epicerie">🍝 Épicerie</option>
-                                <option value="boissons">🧃 Boissons</option>
-                                <option value="boulangerie">🥖 Boulangerie</option>
-                                <option value="maison">🧼 Maison & Hygiène</option>
-                                <option value="autre" selected>📦 Autre</option>
-                            </select>
-
-                            <!-- Assignee Selector -->
-                            <select id="item-assignee-select" aria-label="Personne assignée"
-                                class="col-span-2 sm:w-44 px-3 py-2.5 bg-emerald-50/70 rounded-xl border border-emerald-200/80 text-sm font-medium text-emerald-900 focus:border-emerald-500 outline-none transition cursor-pointer">
-                                <option value="">👤 Non assigné</option>
-                                <!-- Members injected dynamically -->
-                            </select>
-                        </div>
-
-                        <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 shrink-0">
-                            <span>Ajouter</span>
-                        </button>
-                    </form>
-                </section>
-
-                <!-- Filter Bar -->
-                <section class="px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div id="filter-pills" class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 max-w-full">
-                        <!-- Filter buttons injected by JS -->
-                    </div>
-
-                    <div class="flex items-center gap-2 ml-auto">
-                        <button id="clear-checked-btn" onclick="confirmClearChecked()" class="hidden text-xs font-semibold text-slate-500 hover:text-rose-600 px-3 py-1.5 rounded-lg hover:bg-rose-50 transition flex items-center gap-1.5">
-                            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-                            <span>Nettoyer les validés</span>
-                        </button>
-                    </div>
-                </section>
-
-                <!-- Shopping Items List -->
-                <section class="px-4 sm:px-8 pb-12 flex-1">
-                    <!-- Unchecked Items -->
-                    <div id="items-pending-container" class="space-y-4">
-                        <!-- Grouped or flat items injected by JS -->
-                    </div>
-
-                    <!-- Checked Items Section -->
-                    <div id="items-checked-section" class="mt-8 hidden">
-                        <div class="flex items-center justify-between mb-3">
-                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>
-                                <span>Déjà dans le panier (<span id="checked-count">0</span>)</span>
-                            </h3>
-                        </div>
-                        <div id="items-checked-container" class="space-y-2 opacity-80">
-                            <!-- Checked items injected by JS -->
-                        </div>
-                    </div>
-
-                    <!-- Empty Filter State -->
-                    <div id="empty-items-state" class="hidden py-14 text-center">
-                        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
-                            <i data-lucide="shopping-cart" class="w-6 h-6"></i>
-                        </div>
-                        <p class="text-sm font-semibold text-slate-700">Aucun article à afficher ici</p>
-                        <p class="text-xs text-slate-400 mt-1">Ajoutez un produit ci-dessus ou changez de filtre.</p>
-                    </div>
-                </section>
-
-            </div>
-        </main>
-    </div>
-
-    <!-- Firebase SDK & Application Logic -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import {
-            getFirestore,
-            doc,
-            getDoc,
-            setDoc,
-            addDoc,
-            updateDoc,
-            deleteDoc,
-            onSnapshot,
-            collection,
-            arrayUnion,
-            arrayRemove
-        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-        // ==========================================
-        // 1. CONFIGURATION & CONSTANTS
-        // ==========================================
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'panier-partage-default';
-        const firebaseConfig = JSON.parse(__firebase_config);
-
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-
-        const AVATAR_COLORS = [
+        // 4. Design Tokens & Complete 16 Categories Catalog
+        var AVATAR_COLORS = [
             { id: 'emerald', bg: '#059669', light: '#d1fae5', text: '#065f46' },
             { id: 'blue',    bg: '#2563eb', light: '#dbeafe', text: '#1e40af' },
             { id: 'amber',   bg: '#d97706', light: '#fef3c7', text: '#92400e' },
@@ -500,59 +560,203 @@
             { id: 'cyan',    bg: '#0891b2', light: '#cffafe', text: '#155e75' }
         ];
 
-        const LIST_ICONS = ['🛒', '🥗', '🍖', '🏠', '💊', '🎉', '👶', '🐾', '🏕️', '🍷', '🥐', '🎁'];
+        var LIST_ICONS = ['🛒', '🥗', '🥩', '🐟', '🏠', '🎉', '👶', '🐾', '🏕️', '🍷', '🥐', '💊'];
 
-        const CATEGORIES = {
-            fruits:      { label: 'Fruits & Légumes', emoji: '🥦', order: 1 },
-            frais:       { label: 'Frais & Crèmerie', emoji: '🧀', order: 2 },
-            boulangerie: { label: 'Boulangerie',      emoji: '🥖', order: 3 },
-            epicerie:    { label: 'Épicerie',         emoji: '🍝', order: 4 },
-            boissons:    { label: 'Boissons',         emoji: '🧃', order: 5 },
-            maison:      { label: 'Maison & Hygiène', emoji: '🧼', order: 6 },
-            autre:       { label: 'Autre',            emoji: '📦', order: 7 }
+        var CATEGORIES = {
+            fruits: {
+                label: 'Fruits & Légumes', short: 'Fruits & Lég.', emoji: '🥦', order: 1,
+                bg: '#dcfce7', text: '#166534',
+                keywords: ['pomme', 'banane', 'tomate', 'carotte', 'salade', 'courgette', 'oignon', 'ail', 'citron', 'orange', 'fraise', 'poire', 'avocat', 'patate', 'pomme de terre', 'poireau', 'champignon', 'persil', 'basilic', 'herbe', 'legume', 'fruit', 'brocoli', 'epinard', 'concombre', 'poivron', 'raisin', 'kiwi', 'mangue', 'radis', 'chou']
+            },
+            boucherie: {
+                label: 'Boucherie & Volaille', short: 'Boucherie', emoji: '🥩', order: 2,
+                bg: '#fee2e2', text: '#991b1b',
+                keywords: ['poulet', 'steak', 'boeuf', 'veau', 'porc', 'agneau', 'dinde', 'canard', 'escalope', 'filet mignon', 'cotelette', 'roti', 'viande', 'merguez', 'chipolata', 'saucisse', 'entrecote', 'bavette', 'lapin', 'foie', 'magret', 'hache', 'blanc de poulet', 'cuisse']
+            },
+            charcuterie: {
+                label: 'Charcuterie & Traiteur', short: 'Charcuterie', emoji: '🥓', order: 3,
+                bg: '#ffe4e6', text: '#9f1239',
+                keywords: ['jambon', 'saucisson', 'lardon', 'pate', 'rillette', 'chorizo', 'bacon', 'boudin', 'terrine', 'foie gras', 'quiche', 'pizza fraiche', 'taboule', 'salade traiteur', 'nems', 'samoussa', 'houmous', 'tarama', 'rosette']
+            },
+            poissonnerie: {
+                label: 'Poissonnerie & Fruits de mer', short: 'Poissonnerie', emoji: '🐟', order: 4,
+                bg: '#dbeafe', text: '#1e40af',
+                keywords: ['saumon', 'cabillaud', 'thon', 'crevette', 'moule', 'huitre', 'sardine', 'maquereau', 'truite', 'bar', 'dorade', 'colin', 'merlu', 'gambas', 'calamar', 'crabe', 'coquille', 'saint-jacques', 'poisson', 'surimi', 'pave de saumon']
+            },
+            boulangerie: {
+                label: 'Boulangerie & Pâtisserie', short: 'Boulangerie', emoji: '🥖', order: 5,
+                bg: '#fef3c7', text: '#92400e',
+                keywords: ['pain', 'baguette', 'croissant', 'brioche', 'pain au chocolat', 'viennoiserie', 'gateau', 'tarte', 'eclair', 'miche', 'complet', 'mie', 'tortilla', 'wrap', 'pita', 'burger']
+            },
+            cremerie: {
+                label: 'Crèmerie, Œufs & Fromagerie', short: 'Crèmerie', emoji: '🧀', order: 6,
+                bg: '#fef9c3', text: '#854d0e',
+                keywords: ['lait', 'beurre', 'oeuf', 'fromage', 'comte', 'camembert', 'yaourt', 'creme', 'emmental', 'gruyere', 'mozzarella', 'chevre', 'roquefort', 'brie', 'raclette', 'parmesan', 'mascarpone', 'fromage blanc', 'petit suisse', 'feta']
+            },
+            epicerie_sal: {
+                label: 'Épicerie Salée', short: 'Épicerie Salée', emoji: '🍝', order: 7,
+                bg: '#ffedd5', text: '#9a3412',
+                keywords: ['pate', 'riz', 'conserve', 'huile', 'vinaigre', 'sel', 'poivre', 'epice', 'sauce', 'moutarde', 'ketchup', 'mayonnaise', 'lentille', 'haricot', 'pois chiche', 'bouillon', 'puree', 'semoule', 'farine', 'chips', 'olive', 'cacahuete', 'apero', 'pesto', 'spaghetti', 'coquillette']
+            },
+            epicerie_suc: {
+                label: 'Épicerie Sucrée & Petit-déj', short: 'Épicerie Sucrée', emoji: '🍯', order: 8,
+                bg: '#fce7f3', text: '#9d174d',
+                keywords: ['cafe', 'the', 'cereale', 'biscuit', 'chocolat', 'confiture', 'miel', 'sucre', 'nutella', 'pate a tartiner', 'compote', 'bonbon', 'madeleine', 'cacao', 'infusion', 'tisane', 'biscotte', 'muesli']
+            },
+            surgeles: {
+                label: 'Surgelés & Glaces', short: 'Surgelés', emoji: '🧊', order: 9,
+                bg: '#e0f2fe', text: '#075985',
+                keywords: ['surgele', 'glace', 'sorbet', 'frite', 'epinard hache', 'petits pois', 'pizza surgelee', 'batonnet', 'cone', 'poelee', 'lasagne']
+            },
+            boissons: {
+                label: 'Boissons, Eaux & Cave', short: 'Boissons', emoji: '🍷', order: 10,
+                bg: '#ede9fe', text: '#5b21b6',
+                keywords: ['eau', 'jus', 'soda', 'cola', 'vin', 'biere', 'cidre', 'champagne', 'limonade', 'sirop', 'ice tea', 'perrier', 'badoit', 'evian', 'cristaline', 'aperitif', 'whisky', 'rhum', 'rose', 'rouge', 'blanc']
+            },
+            monde_bio: {
+                label: 'Monde, Bio & Sans gluten', short: 'Monde & Bio', emoji: '🌱', order: 11,
+                bg: '#d1fae5', text: '#065f46',
+                keywords: ['bio', 'sans gluten', 'tofu', 'soja', 'quinoa', 'boulgour', 'sauce soja', 'nouille', 'lait de coco', 'curry', 'tacos', 'fajitas', 'galette de riz', 'graine', 'amande', 'noix']
+            },
+            bebe: {
+                label: 'Bébé & Puériculture', short: 'Bébé', emoji: '🍼', order: 12,
+                bg: '#fae8ff', text: '#86198f',
+                keywords: ['couche', 'lait infantile', 'petit pot', 'lingette', 'biberon', 'tetine', 'bebe', 'coton bebe', 'liniment']
+            },
+            hygiene: {
+                label: 'Hygiène, Beauté & Santé', short: 'Hygiène', emoji: '🧴', order: 13,
+                bg: '#cffafe', text: '#155e75',
+                keywords: ['shampoing', 'gel douche', 'savon', 'dentifrice', 'brosse a dents', 'deodorant', 'rasoir', 'coton', 'mouchoir', 'papier toilette', 'pq', 'creme hydratante', 'pansement', 'doliprane', 'paracetamol', 'serviette hygienique', 'tampon']
+            },
+            entretien: {
+                label: 'Entretien & Maison', short: 'Entretien', emoji: '🧼', order: 14,
+                bg: '#e0e7ff', text: '#3730a3',
+                keywords: ['lessive', 'liquide vaisselle', 'tablette lave-vaisselle', 'eponge', 'sac poubelle', 'javel', 'nettoyant', 'essuie-tout', 'sopalin', 'aluminium', 'film alimentaire', 'adoucissant', 'desodorisant']
+            },
+            animalerie: {
+                label: 'Animalerie', short: 'Animalerie', emoji: '🐾', order: 15,
+                bg: '#fef3c7', text: '#78350f',
+                keywords: ['croquette', 'patee', 'litiere', 'chien', 'chat', 'friandise chien', 'friandise chat', 'os', 'animal']
+            },
+            divers: {
+                label: 'Bricolage, Papeterie & Divers', short: 'Divers', emoji: '🛠️', order: 16,
+                bg: '#f1f5f9', text: '#334155',
+                keywords: ['pile', 'ampoule', 'cahier', 'stylo', 'scotch', 'colle', 'fleur', 'charbon', 'allumette', 'bougie', 'livre', 'jeu']
+            }
         };
 
-        // ==========================================
-        // 2. APPLICATION STATE
-        // ==========================================
-        let currentUser = null;
-        let userProfile = null; // { uid, name, colorId }
-        let allLists = [];      // Lists where currentUser is a member
-        let activeListId = null;
-        let activeItems = [];
-        let currentFilter = 'all'; // 'all' | 'mine' | 'unassigned' | 'member:<uid>'
-        let selectedProfileColor = 'emerald';
-        let selectedListIcon = '🛒';
+        // 5. Initial Default State (Pre-loaded with Camille, Thomas, Léa & realistic items)
+        function createDefaultState() {
+            var u1 = 'u_camille';
+            var u2 = 'u_thomas';
+            var u3 = 'u_lea';
+            var l1 = 'list_semaine';
+            var l2 = 'list_bbq';
 
-        let unsubscribeLists = null;
-        let unsubscribeItems = null;
+            return {
+                activeUserId: u1,
+                users: [
+                    { id: u1, name: 'Camille', colorId: 'emerald' },
+                    { id: u2, name: 'Thomas', colorId: 'blue' },
+                    { id: u3, name: 'Léa', colorId: 'rose' }
+                ],
+                activeListId: l1,
+                lists: [
+                    {
+                        id: l1,
+                        name: 'Courses de la semaine',
+                        icon: '🛒',
+                        code: 'SHOP-4829',
+                        memberIds: [u1, u2, u3]
+                    },
+                    {
+                        id: l2,
+                        name: 'Barbecue samedi',
+                        icon: '🥩',
+                        code: 'SHOP-9104',
+                        memberIds: [u1, u2, u3]
+                    }
+                ],
+                items: [
+                    { id: 'i_1', listId: l1, name: 'Filets de poulet fermier', qty: '600 g', category: 'boucherie', assignedTo: u2, checked: false, checkedBy: null, checkedAt: null },
+                    { id: 'i_2', listId: l1, name: 'Pavés de saumon frais', qty: '3 pavés', category: 'poissonnerie', assignedTo: u1, checked: false, checkedBy: null, checkedAt: null },
+                    { id: 'i_3', listId: l1, name: 'Tomates cerises & Avocats', qty: '1 barquette', category: 'fruits', assignedTo: u3, checked: false, checkedBy: null, checkedAt: null },
+                    { id: 'i_4', listId: l1, name: 'Comté affiné 18 mois', qty: '250 g', category: 'cremerie', assignedTo: '', checked: false, checkedBy: null, checkedAt: null },
+                    { id: 'i_5', listId: l1, name: 'Baguette tradition', qty: '2', category: 'boulangerie', assignedTo: u1, checked: true, checkedBy: u1, checkedAt: '10:42' },
+                    { id: 'i_6', listId: l2, name: 'Merguez & Chipolatas', qty: '12 pcs', category: 'boucherie', assignedTo: u2, checked: false, checkedBy: null, checkedAt: null },
+                    { id: 'i_7', listId: l2, name: 'Crevettes marinées', qty: '500 g', category: 'poissonnerie', assignedTo: u1, checked: false, checkedBy: null, checkedAt: null }
+                ]
+            };
+        }
 
-        // ==========================================
-        // 3. UI HELPERS & MODALS
-        // ==========================================
-        function showToast(message, type = 'success') {
-            const container = document.getElementById('toast-container');
-            const toast = document.createElement('div');
-            const colors = type === 'error'
-                ? 'bg-rose-900 text-white border-rose-700'
-                : 'bg-slate-900 text-white border-slate-700';
-            const icon = type === 'error' ? 'alert-circle' : 'check-circle-2';
+        // Load or initialize state synchronously
+        var appState = safeLoadState();
+        if (!appState || !Array.isArray(appState.users) || appState.users.length === 0) {
+            appState = createDefaultState();
+            safeSaveState(appState);
+        }
 
-            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl border text-sm font-medium item-enter ${colors}`;
-            toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 text-emerald-400 shrink-0"></i><span>${escapeHtml(message)}</span>`;
-            container.appendChild(toast);
-            lucide.createIcons({ nodes: [toast] });
+        // Transient UI state
+        var formCategory = 'fruits';
+        var formCategoryManuallySet = false;
+        var currentFilter = 'all'; // 'all' | 'pending' | 'mine' | 'unassigned' | 'member:<id>'
+        var currentCategoryFilter = 'all';
+        var groupByRayon = true;
+        var collapsedRayons = {};
+        var categoryModalTargetItemId = null; // null = form, otherwise itemId
+        var assignModalTargetItemId = null;
+        var selectedNewMemberColor = 'amber';
+        var selectedNewListIcon = '🛒';
 
-            setTimeout(() => {
-                toast.style.opacity = '0';
-                toast.style.transform = 'translateY(8px)';
-                toast.style.transition = 'all 0.25s ease';
-                setTimeout(() => toast.remove(), 250);
-            }, 3000);
+        function commitState() {
+            safeSaveState(appState);
+            if (syncChannel) {
+                try {
+                    syncChannel.postMessage({ type: 'STATE_UPDATED', state: appState });
+                } catch (e) {}
+            }
+            renderApp();
+        }
+
+        // 6. Helper Functions
+        function getActiveUser() {
+            for (var i = 0; i < appState.users.length; i++) {
+                if (appState.users[i].id === appState.activeUserId) return appState.users[i];
+            }
+            return appState.users[0];
+        }
+
+        function getUserById(uid) {
+            if (!uid) return null;
+            for (var i = 0; i < appState.users.length; i++) {
+                if (appState.users[i].id === uid) return appState.users[i];
+            }
+            return null;
+        }
+
+        function getActiveList() {
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].id === appState.activeListId) return appState.lists[i];
+            }
+            return appState.lists[0] || null;
+        }
+
+        function getColor(colorId) {
+            for (var i = 0; i < AVATAR_COLORS.length; i++) {
+                if (AVATAR_COLORS[i].id === colorId) return AVATAR_COLORS[i];
+            }
+            return AVATAR_COLORS[0];
+        }
+
+        function getInitials(name) {
+            if (!name) return '?';
+            var parts = String(name).trim().split(/\s+/);
+            if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+            return String(name).slice(0, 2).toUpperCase();
         }
 
         function escapeHtml(str) {
-            if (!str) return '';
+            if (str === null || str === undefined) return '';
             return String(str)
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
@@ -560,931 +764,858 @@
                 .replace(/"/g, '&quot;');
         }
 
-        function getColorObj(colorId) {
-            return AVATAR_COLORS.find(c => c.id === colorId) || AVATAR_COLORS[0];
+        function normalizeText(str) {
+            return String(str || '')
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '');
         }
 
-        function getInitials(name) {
-            if (!name) return '?';
-            const parts = name.trim().split(/\s+/);
-            if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-            return name.slice(0, 2).toUpperCase();
-        }
-
-        window.closeModal = function(id) {
-            const el = document.getElementById(id);
-            if (el) {
-                el.classList.add('hidden');
-                el.classList.remove('flex');
+        function detectCategoryFromText(text) {
+            var norm = normalizeText(text);
+            if (!norm) return 'fruits';
+            var keys = Object.keys(CATEGORIES);
+            for (var i = 0; i < keys.length; i++) {
+                var catKey = keys[i];
+                var kwList = CATEGORIES[catKey].keywords;
+                for (var j = 0; j < kwList.length; j++) {
+                    if (norm.indexOf(kwList[j]) !== -1) {
+                        return catKey;
+                    }
+                }
             }
-        };
+            return 'epicerie_sal';
+        }
+
+        function getCurrentTimeHM() {
+            var d = new Date();
+            var h = String(d.getHours()).padStart(2, '0');
+            var m = String(d.getMinutes()).padStart(2, '0');
+            return h + ':' + m;
+        }
+
+        function showToast(msg, isError) {
+            var container = document.getElementById('toast-container');
+            if (!container) return;
+            var el = document.createElement('div');
+            el.className = 'pointer-events-auto px-4 py-2.5 rounded-2xl shadow-lg text-xs font-bold text-white animate-sheet ' +
+                (isError ? 'bg-rose-600' : 'bg-slate-900');
+            el.textContent = msg;
+            container.appendChild(el);
+            setTimeout(function() {
+                el.style.opacity = '0';
+                el.style.transition = 'opacity 0.2s ease';
+                setTimeout(function() {
+                    if (el.parentNode) el.parentNode.removeChild(el);
+                }, 220);
+            }, 2200);
+        }
 
         function openModal(id) {
-            const el = document.getElementById(id);
+            var el = document.getElementById(id);
             if (el) {
                 el.classList.remove('hidden');
                 el.classList.add('flex');
             }
         }
 
-        // ==========================================
-        // 4. AUTHENTICATION & PROFILE MANAGEMENT
-        // ==========================================
-        async function initAuth() {
-            try {
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-            } catch (error) {
-                console.error("Erreur d'authentification:", error);
-                showToast("Erreur de connexion au serveur", "error");
+        window.closeModal = function(id) {
+            var el = document.getElementById(id);
+            if (el) {
+                el.classList.add('hidden');
+                el.classList.remove('flex');
             }
-        }
+        };
 
-        onAuthStateChanged(auth, async (user) => {
-            if (!user) return;
-            currentUser = user;
-            document.getElementById('display-user-uid').textContent = user.uid;
-
-            await loadOrCreateUserProfile(user.uid);
-            hideLoadingScreen();
-            subscribeToSharedLists();
+        // 7. Auto-detect Category on Input Typing
+        var itemNameInput = document.getElementById('item-name-input');
+        itemNameInput.addEventListener('input', function() {
+            if (!formCategoryManuallySet) {
+                var detected = detectCategoryFromText(this.value);
+                setFormCategory(detected, false);
+            }
         });
 
-        function hideLoadingScreen() {
-            const loader = document.getElementById('loading-screen');
-            loader.style.opacity = '0';
-            setTimeout(() => loader.classList.add('hidden'), 300);
+        function setFormCategory(catKey, isManual) {
+            if (!CATEGORIES[catKey]) catKey = 'divers';
+            formCategory = catKey;
+            if (isManual) formCategoryManuallySet = true;
+            var cat = CATEGORIES[catKey];
+            var btn = document.getElementById('detected-cat-btn');
+            document.getElementById('detected-cat-emoji').textContent = cat.emoji;
+            document.getElementById('detected-cat-short').textContent = cat.short;
+            btn.style.backgroundColor = cat.bg;
+            btn.style.color = cat.text;
         }
 
-        async function loadOrCreateUserProfile(uid) {
-            const profileRef = doc(db, 'artifacts', appId, 'users', uid, 'profile', 'info');
-            try {
-                const snap = await getDoc(profileRef);
-                if (snap.exists()) {
-                    userProfile = snap.data();
-                    updateHeaderProfileUI();
-                } else {
-                    // Prompt user to set their display name
-                    openProfileModal(true);
-                }
-            } catch (err) {
-                console.error("Erreur lecture profil:", err);
-                openProfileModal(true);
-            }
-        }
-
-        function updateHeaderProfileUI() {
-            if (!userProfile) return;
-            const color = getColorObj(userProfile.colorId);
-            const avatarEl = document.getElementById('header-user-avatar');
-            const nameEl = document.getElementById('header-user-name');
-
-            avatarEl.textContent = getInitials(userProfile.name);
-            avatarEl.style.backgroundColor = color.bg;
-            nameEl.textContent = userProfile.name;
-        }
-
-        window.openProfileModal = function(isFirstTime = false) {
-            renderColorPicker();
-            const titleEl = document.getElementById('profile-modal-title');
-            const closeBtn = document.getElementById('close-profile-btn');
-            const nameInput = document.getElementById('profile-name-input');
-
-            if (userProfile) {
-                titleEl.textContent = "Modifier mon profil";
-                nameInput.value = userProfile.name;
-                selectedProfileColor = userProfile.colorId || 'emerald';
-                renderColorPicker();
-                closeBtn.classList.remove('hidden');
-            } else {
-                titleEl.textContent = "Bienvenue ! Qui êtes-vous ?";
-                nameInput.value = "";
-                if (isFirstTime) closeBtn.classList.add('hidden');
-            }
-            openModal('profile-modal');
-            setTimeout(() => nameInput.focus(), 100);
+        // 8. Category Picker Modal (for Add Form or Existing Item)
+        window.openCategoryPickerForForm = function() {
+            categoryModalTargetItemId = null;
+            document.getElementById('category-modal-subtitle').textContent = 'Rayon pour le nouvel article';
+            renderCategoryModalGrid(formCategory);
+            openModal('category-modal');
         };
 
-        document.getElementById('close-profile-btn').addEventListener('click', () => closeModal('profile-modal'));
+        window.openCategoryPickerForItem = function(itemId) {
+            var item = null;
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === itemId) { item = appState.items[i]; break; }
+            }
+            if (!item) return;
+            categoryModalTargetItemId = itemId;
+            document.getElementById('category-modal-subtitle').textContent = item.name;
+            renderCategoryModalGrid(item.category);
+            openModal('category-modal');
+        };
 
-        function renderColorPicker() {
-            const container = document.getElementById('color-picker');
-            container.innerHTML = AVATAR_COLORS.map(c => {
-                const selected = c.id === selectedProfileColor;
-                return `
-                    <button type="button" onclick="selectProfileColor('${c.id}')"
-                        class="h-10 rounded-xl flex items-center justify-center transition ${selected ? 'ring-2 ring-offset-2 ring-slate-900 scale-105' : 'opacity-80 hover:opacity-100'}"
-                        style="background-color: ${c.bg}">
-                        ${selected ? '<i data-lucide="check" class="w-4 h-4 text-white"></i>' : ''}
-                    </button>
-                `;
+        function renderCategoryModalGrid(selectedKey) {
+            var grid = document.getElementById('category-grid');
+            var keys = Object.keys(CATEGORIES).sort(function(a, b) {
+                return CATEGORIES[a].order - CATEGORIES[b].order;
+            });
+            grid.innerHTML = keys.map(function(k) {
+                var c = CATEGORIES[k];
+                var active = k === selectedKey;
+                return '<button type="button" onclick="selectCategoryFromModal(\'' + k + '\')" ' +
+                    'class="flex items-center gap-2 p-2.5 rounded-xl text-left border transition ' +
+                    (active ? 'ring-2 ring-slate-900 border-transparent font-extrabold' : 'border-slate-100 hover:border-slate-300 font-semibold') + '" ' +
+                    'style="background-color:' + c.bg + '; color:' + c.text + '">' +
+                    '<span class="text-base shrink-0">' + c.emoji + '</span>' +
+                    '<span class="text-xs leading-tight truncate">' + escapeHtml(c.short) + '</span>' +
+                '</button>';
             }).join('');
-            lucide.createIcons({ nodes: [container] });
         }
 
-        window.selectProfileColor = function(colorId) {
-            selectedProfileColor = colorId;
-            renderColorPicker();
+        window.selectCategoryFromModal = function(catKey) {
+            closeModal('category-modal');
+            if (!categoryModalTargetItemId) {
+                setFormCategory(catKey, true);
+            } else {
+                for (var i = 0; i < appState.items.length; i++) {
+                    if (appState.items[i].id === categoryModalTargetItemId) {
+                        appState.items[i].category = catKey;
+                        break;
+                    }
+                }
+                commitState();
+            }
         };
 
-        document.getElementById('profile-form').addEventListener('submit', async (e) => {
+        // 9. Add Item Form Submission
+        document.getElementById('add-item-form').addEventListener('submit', function(e) {
             e.preventDefault();
-            if (!currentUser) return;
-            const name = document.getElementById('profile-name-input').value.trim();
+            var activeList = getActiveList();
+            if (!activeList) return;
+
+            var nameVal = document.getElementById('item-name-input').value.trim();
+            if (!nameVal) return;
+
+            var qtyVal = document.getElementById('item-qty-input').value.trim();
+            var assigneeVal = document.getElementById('item-assignee-select').value || '';
+
+            appState.items.push({
+                id: generateId('item'),
+                listId: activeList.id,
+                name: nameVal,
+                qty: qtyVal,
+                category: formCategory,
+                assignedTo: assigneeVal,
+                checked: false,
+                checkedBy: null,
+                checkedAt: null
+            });
+
+            document.getElementById('item-name-input').value = '';
+            document.getElementById('item-qty-input').value = '';
+            formCategoryManuallySet = false;
+            setFormCategory('fruits', false);
+            commitState();
+        });
+
+        // 10. Item Interactions (Check, Assign, Delete)
+        window.toggleItemCheck = function(itemId) {
+            var activeUser = getActiveUser();
+            for (var i = 0; i < appState.items.length; i++) {
+                var it = appState.items[i];
+                if (it.id === itemId) {
+                    it.checked = !it.checked;
+                    it.checkedBy = it.checked ? activeUser.id : null;
+                    it.checkedAt = it.checked ? getCurrentTimeHM() : null;
+                    break;
+                }
+            }
+            commitState();
+        };
+
+        window.deleteItem = function(itemId) {
+            appState.items = appState.items.filter(function(it) { return it.id !== itemId; });
+            commitState();
+        };
+
+        window.openAssignModal = function(itemId) {
+            var item = null;
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === itemId) { item = appState.items[i]; break; }
+            }
+            if (!item) return;
+
+            assignModalTargetItemId = itemId;
+            document.getElementById('assign-modal-item-name').textContent = item.name;
+
+            var activeUser = getActiveUser();
+            var list = getActiveList();
+            var members = getListMembers(list);
+
+            var html = '<button type="button" onclick="assignItemToMember(\'\')" ' +
+                'class="w-full tap-target flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition ' +
+                (!item.assignedTo ? 'bg-slate-100 border-slate-300 text-slate-900' : 'bg-white border-slate-100 text-slate-600') + '">' +
+                '<span class="flex items-center gap-2.5"><span class="w-7 h-7 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center">?</span><span>Non assigné</span></span>' +
+                (!item.assignedTo ? '<span class="text-emerald-600">✓</span>' : '') +
+            '</button>';
+
+            html += members.map(function(m) {
+                var c = getColor(m.colorId);
+                var selected = item.assignedTo === m.id;
+                var isMe = m.id === activeUser.id;
+                return '<button type="button" onclick="assignItemToMember(\'' + m.id + '\')" ' +
+                    'class="w-full tap-target flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition ' +
+                    (selected ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-white border-slate-100 text-slate-800') + '">' +
+                    '<span class="flex items-center gap-2.5">' +
+                        '<span class="w-7 h-7 rounded-full text-white flex items-center justify-center text-[11px] font-bold" style="background-color:' + c.bg + '">' + getInitials(m.name) + '</span>' +
+                        '<span>' + escapeHtml(m.name) + (isMe ? ' (Moi)' : '') + '</span>' +
+                    '</span>' +
+                    (selected ? '<span class="text-emerald-600 font-black">✓</span>' : '') +
+                '</button>';
+            }).join('');
+
+            document.getElementById('assign-members-options').innerHTML = html;
+            openModal('assign-modal');
+        };
+
+        window.assignItemToMember = function(memberId) {
+            closeModal('assign-modal');
+            if (!assignModalTargetItemId) return;
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === assignModalTargetItemId) {
+                    appState.items[i].assignedTo = memberId;
+                    break;
+                }
+            }
+            commitState();
+        };
+
+        // 11. Account & Household Multi-User Management
+        window.cycleOrOpenAccountModal = function() {
+            openAccountModal();
+        };
+
+        window.openAccountModal = function() {
+            var activeUser = getActiveUser();
+            var listEl = document.getElementById('account-members-list');
+
+            listEl.innerHTML = appState.users.map(function(u) {
+                var c = getColor(u.colorId);
+                var isCurrent = u.id === activeUser.id;
+                return '<div class="flex items-center justify-between p-2.5 rounded-xl border ' +
+                    (isCurrent ? 'bg-emerald-50/80 border-emerald-300' : 'bg-slate-50 border-slate-200/70') + '">' +
+                    '<button type="button" onclick="switchActiveUser(\'' + u.id + '\')" class="flex items-center gap-2.5 flex-1 text-left">' +
+                        '<span class="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0" style="background-color:' + c.bg + '">' + getInitials(u.name) + '</span>' +
+                        '<div>' +
+                            '<p class="text-xs font-extrabold text-slate-900">' + escapeHtml(u.name) + (isCurrent ? ' <span class="text-emerald-600">(Actif)</span>' : '') + '</p>' +
+                            '<p class="text-[11px] text-slate-500">' + (isCurrent ? 'Utilisateur connecté' : 'Toucher pour basculer sur ce profil') + '</p>' +
+                        '</div>' +
+                    '</button>' +
+                    (appState.users.length > 1 && !isCurrent
+                        ? '<button type="button" onclick="removeAccountMember(\'' + u.id + '\')" class="p-2 text-slate-400 hover:text-rose-600 text-xs">🗑️</button>'
+                        : '') +
+                '</div>';
+            }).join('');
+
+            renderNewMemberColorPicker();
+            openModal('account-modal');
+        };
+
+        function renderNewMemberColorPicker() {
+            var container = document.getElementById('new-member-colors');
+            container.innerHTML = AVATAR_COLORS.map(function(c) {
+                var active = c.id === selectedNewMemberColor;
+                return '<button type="button" onclick="selectNewMemberColor(\'' + c.id + '\')" ' +
+                    'class="w-7 h-7 rounded-full transition ' + (active ? 'ring-2 ring-offset-2 ring-slate-900 scale-110' : 'opacity-75') + '" ' +
+                    'style="background-color:' + c.bg + '"></button>';
+            }).join('');
+        }
+
+        window.selectNewMemberColor = function(cid) {
+            selectedNewMemberColor = cid;
+            renderNewMemberColorPicker();
+        };
+
+        window.switchActiveUser = function(uid) {
+            appState.activeUserId = uid;
+            var u = getUserById(uid);
+            closeModal('account-modal');
+            commitState();
+            if (u) showToast('Profil actif : ' + u.name);
+        };
+
+        window.removeAccountMember = function(uid) {
+            appState.users = appState.users.filter(function(u) { return u.id !== uid; });
+            for (var i = 0; i < appState.lists.length; i++) {
+                appState.lists[i].memberIds = appState.lists[i].memberIds.filter(function(id) { return id !== uid; });
+            }
+            openAccountModal();
+            commitState();
+        };
+
+        document.getElementById('add-account-member-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var input = document.getElementById('new-member-name');
+            var name = input.value.trim();
             if (!name) return;
 
-            const newProfile = {
-                uid: currentUser.uid,
+            var newUser = {
+                id: generateId('u'),
                 name: name,
-                colorId: selectedProfileColor,
-                updatedAt: Date.now()
+                colorId: selectedNewMemberColor
             };
+            appState.users.push(newUser);
 
-            try {
-                // Save in private user profile
-                const profileRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'profile', 'info');
-                await setDoc(profileRef, newProfile);
-                userProfile = newProfile;
-                updateHeaderProfileUI();
-
-                // Update user info inside all shared lists they belong to
-                for (const list of allLists) {
-                    const listRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_lists', list.id);
-                    await updateDoc(listRef, {
-                        [`members.${currentUser.uid}`]: {
-                            uid: currentUser.uid,
-                            name: newProfile.name,
-                            colorId: newProfile.colorId
-                        }
-                    });
+            // Add new user to all existing household lists
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].memberIds.indexOf(newUser.id) === -1) {
+                    appState.lists[i].memberIds.push(newUser.id);
                 }
-
-                // If user has no lists yet, create a helpful starter list automatically
-                if (allLists.length === 0) {
-                    await createNewShoppingList("Courses de la semaine", "🛒", true);
-                }
-
-                closeModal('profile-modal');
-                showToast(`Profil enregistré : ${name}`);
-            } catch (err) {
-                console.error("Erreur sauvegarde profil:", err);
-                showToast("Impossible de sauvegarder le profil", "error");
             }
+
+            input.value = '';
+            selectedNewMemberColor = AVATAR_COLORS[appState.users.length % AVATAR_COLORS.length].id;
+            openAccountModal();
+            commitState();
+            showToast(name + ' ajouté au foyer !');
         });
 
-        // ==========================================
-        // 5. SHARED LISTS MANAGEMENT (FIRESTORE)
-        // ==========================================
-        function subscribeToSharedLists() {
-            if (!currentUser) return;
-            if (unsubscribeLists) unsubscribeLists();
-
-            const listsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_lists');
-            unsubscribeLists = onSnapshot(listsCol, (snapshot) => {
-                const fetched = [];
-                snapshot.forEach(docSnap => {
-                    const data = docSnap.data();
-                    if (data.memberIds && Array.isArray(data.memberIds) && data.memberIds.includes(currentUser.uid)) {
-                        fetched.push({ id: docSnap.id, ...data });
-                    }
-                });
-
-                // Sort by creation date descending
-                fetched.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-                allLists = fetched;
-
-                renderListsSidebar();
-
-                // Select first list if none active or active was deleted
-                if (allLists.length === 0) {
-                    activeListId = null;
-                    renderActiveWorkspace();
-                } else if (!activeListId || !allLists.some(l => l.id === activeListId)) {
-                    selectList(allLists[0].id);
-                } else {
-                    renderActiveWorkspace();
-                }
-            }, (error) => {
-                console.error("Erreur synchronisation listes:", error);
-            });
-        }
-
-        function generateInviteCode() {
-            const digits = Math.floor(1000 + Math.random() * 9000);
-            return `SHOP-${digits}`;
-        }
-
-        async function createNewShoppingList(name, icon, withSampleItems = false) {
-            if (!currentUser) return;
-            const author = userProfile || { uid: currentUser.uid, name: 'Utilisateur', colorId: 'emerald' };
-            const inviteCode = generateInviteCode();
-
-            const listData = {
-                name: name.trim(),
-                icon: icon || '🛒',
-                inviteCode: inviteCode,
-                createdBy: currentUser.uid,
-                createdAt: Date.now(),
-                memberIds: [currentUser.uid],
-                members: {
-                    [currentUser.uid]: {
-                        uid: currentUser.uid,
-                        name: author.name,
-                        colorId: author.colorId
-                    }
-                }
-            };
-
-            const listsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_lists');
-            const docRef = await addDoc(listsCol, listData);
-
-            if (withSampleItems) {
-                const itemsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_items');
-                const samples = [
-                    { name: 'Pommes Gala', qty: '1.5 kg', category: 'fruits', assignedTo: currentUser.uid },
-                    { name: 'Lait demi-écrémé', qty: '1 pack', category: 'frais', assignedTo: '' },
-                    { name: 'Baguette tradition', qty: '2', category: 'boulangerie', assignedTo: currentUser.uid }
-                ];
-                for (const s of samples) {
-                    await addDoc(itemsCol, {
-                        listId: docRef.id,
-                        name: s.name,
-                        qty: s.qty,
-                        category: s.category,
-                        assignedTo: s.assignedTo,
-                        checked: false,
-                        checkedBy: null,
-                        checkedAt: null,
-                        createdBy: currentUser.uid,
-                        createdAt: Date.now()
-                    });
+        // 12. Share & Lists Modals
+        function getListMembers(list) {
+            if (!list) return appState.users;
+            var res = [];
+            for (var i = 0; i < appState.users.length; i++) {
+                if (list.memberIds.indexOf(appState.users[i].id) !== -1) {
+                    res.push(appState.users[i]);
                 }
             }
-
-            selectList(docRef.id);
-            return docRef.id;
+            return res.length > 0 ? res : appState.users;
         }
 
-        window.openListModal = function(tab = 'create') {
-            renderListIconPicker();
-            switchListModalTab(tab);
-            document.getElementById('new-list-name').value = '';
-            document.getElementById('join-code-input').value = '';
-            openModal('list-modal');
-        };
-
-        window.switchListModalTab = function(tab) {
-            const createForm = document.getElementById('create-list-form');
-            const joinForm = document.getElementById('join-list-form');
-            const createBtn = document.getElementById('tab-create-btn');
-            const joinBtn = document.getElementById('tab-join-btn');
-
-            if (tab === 'create') {
-                createForm.classList.remove('hidden');
-                joinForm.classList.add('hidden');
-                createBtn.className = 'py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition';
-                joinBtn.className = 'py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
-            } else {
-                createForm.classList.add('hidden');
-                joinForm.classList.remove('hidden');
-                joinBtn.className = 'py-2 text-sm font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition';
-                createBtn.className = 'py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
-            }
-        };
-
-        function renderListIconPicker() {
-            const container = document.getElementById('list-icon-picker');
-            container.innerHTML = LIST_ICONS.map(icon => {
-                const isSelected = icon === selectedListIcon;
-                return `
-                    <button type="button" onclick="selectListIcon('${icon}')"
-                        class="h-10 rounded-xl text-lg flex items-center justify-center transition border ${isSelected ? 'bg-emerald-50 border-emerald-500 scale-105' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}">
-                        ${icon}
-                    </button>
-                `;
-            }).join('');
-        }
-
-        window.selectListIcon = function(icon) {
-            selectedListIcon = icon;
-            renderListIconPicker();
-        };
-
-        document.getElementById('create-list-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const name = document.getElementById('new-list-name').value.trim();
-            if (!name) return;
-
-            try {
-                await createNewShoppingList(name, selectedListIcon, false);
-                closeModal('list-modal');
-                showToast(`Liste "${name}" créée !`);
-            } catch (err) {
-                console.error("Erreur création liste:", err);
-                showToast("Erreur lors de la création", "error");
-            }
-        });
-
-        document.getElementById('join-list-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            if (!currentUser) return;
-            const rawCode = document.getElementById('join-code-input').value.trim().toUpperCase();
-            if (!rawCode) return;
-
-            try {
-                // Fetch public lists to find matching inviteCode (Rule 2: simple collection query, filter in JS)
-                const listsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_lists');
-                const { getDocs } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
-                const snapshot = await getDocs(listsCol);
-
-                let matchedList = null;
-                snapshot.forEach(docSnap => {
-                    const data = docSnap.data();
-                    if (data.inviteCode && data.inviteCode.toUpperCase() === rawCode) {
-                        matchedList = { id: docSnap.id, ...data };
-                    }
-                });
-
-                if (!matchedList) {
-                    showToast("Code d'invitation introuvable", "error");
-                    return;
-                }
-
-                const memberInfo = userProfile || { uid: currentUser.uid, name: 'Nouveau membre', colorId: 'blue' };
-                const listRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_lists', matchedList.id);
-
-                await updateDoc(listRef, {
-                    memberIds: arrayUnion(currentUser.uid),
-                    [`members.${currentUser.uid}`]: {
-                        uid: currentUser.uid,
-                        name: memberInfo.name,
-                        colorId: memberInfo.colorId
-                    }
-                });
-
-                closeModal('list-modal');
-                selectList(matchedList.id);
-                showToast(`Vous avez rejoint "${matchedList.name}" !`);
-            } catch (err) {
-                console.error("Erreur pour rejoindre la liste:", err);
-                showToast("Impossible de rejoindre cette liste", "error");
-            }
-        });
-
-        function renderListsSidebar() {
-            const container = document.getElementById('lists-nav');
-            if (allLists.length === 0) {
-                container.innerHTML = `<p class="text-xs text-slate-400 px-2 py-3">Aucune liste active.</p>`;
-                return;
-            }
-
-            container.innerHTML = allLists.map(list => {
-                const isActive = list.id === activeListId;
-                const memberCount = list.memberIds ? list.memberIds.length : 1;
-                return `
-                    <button onclick="selectList('${list.id}')"
-                        class="shrink-0 lg:w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left transition ${isActive
-                            ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
-                            : 'bg-slate-50 lg:bg-transparent hover:bg-slate-100 text-slate-700'}">
-                        <span class="text-lg">${escapeHtml(list.icon || '🛒')}</span>
-                        <div class="min-w-0 flex-1">
-                            <p class="text-sm font-semibold truncate">${escapeHtml(list.name)}</p>
-                            <p class="text-[11px] ${isActive ? 'text-emerald-100' : 'text-slate-400'}">
-                                ${memberCount} ${memberCount > 1 ? 'membres' : 'membre'}
-                            </p>
-                        </div>
-                    </button>
-                `;
-            }).join('');
-        }
-
-        window.selectList = function(listId) {
-            activeListId = listId;
-            currentFilter = 'all';
-            renderListsSidebar();
-            subscribeToListItems(listId);
-            renderActiveWorkspace();
-        };
-
-        // ==========================================
-        // 6. ITEMS MANAGEMENT & REAL-TIME SYNC
-        // ==========================================
-        function subscribeToListItems(listId) {
-            if (!currentUser || !listId) return;
-            if (unsubscribeItems) unsubscribeItems();
-
-            const itemsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_items');
-            unsubscribeItems = onSnapshot(itemsCol, (snapshot) => {
-                const listItems = [];
-                snapshot.forEach(docSnap => {
-                    const data = docSnap.data();
-                    if (data.listId === listId) {
-                        listItems.push({ id: docSnap.id, ...data });
-                    }
-                });
-
-                listItems.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-                activeItems = listItems;
-                renderActiveWorkspace();
-            }, (error) => {
-                console.error("Erreur synchronisation articles:", error);
-            });
-        }
-
-        document.getElementById('add-item-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            if (!currentUser || !activeListId) return;
-
-            const nameInput = document.getElementById('item-name-input');
-            const qtyInput = document.getElementById('item-qty-input');
-            const catSelect = document.getElementById('item-category-select');
-            const assigneeSelect = document.getElementById('item-assignee-select');
-
-            const name = nameInput.value.trim();
-            if (!name) return;
-
-            try {
-                const itemsCol = collection(db, 'artifacts', appId, 'public', 'data', 'shopping_items');
-                await addDoc(itemsCol, {
-                    listId: activeListId,
-                    name: name,
-                    qty: qtyInput.value.trim(),
-                    category: catSelect.value,
-                    assignedTo: assigneeSelect.value || '',
-                    checked: false,
-                    checkedBy: null,
-                    checkedAt: null,
-                    createdBy: currentUser.uid,
-                    createdAt: Date.now()
-                });
-
-                nameInput.value = '';
-                qtyInput.value = '';
-                nameInput.focus();
-            } catch (err) {
-                console.error("Erreur ajout article:", err);
-                showToast("Erreur lors de l'ajout", "error");
-            }
-        });
-
-        window.toggleItemCheck = async function(itemId, currentChecked) {
-            if (!currentUser) return;
-            const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_items', itemId);
-            const newChecked = !currentChecked;
-
-            try {
-                await updateDoc(itemRef, {
-                    checked: newChecked,
-                    checkedBy: newChecked ? currentUser.uid : null,
-                    checkedAt: newChecked ? Date.now() : null
-                });
-            } catch (err) {
-                console.error("Erreur validation article:", err);
-                showToast("Impossible de mettre à jour l'article", "error");
-            }
-        };
-
-        window.deleteItem = async function(itemId) {
-            if (!currentUser) return;
-            try {
-                const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_items', itemId);
-                await deleteDoc(itemRef);
-            } catch (err) {
-                console.error("Erreur suppression article:", err);
-            }
-        };
-
-        // Quick Reassign Modal
-        window.openReassignModal = function(itemId) {
-            const list = allLists.find(l => l.id === activeListId);
-            const item = activeItems.find(i => i.id === itemId);
-            if (!list || !item) return;
-
-            document.getElementById('reassign-item-label').textContent = item.name;
-            const members = Object.values(list.members || {});
-            const optionsEl = document.getElementById('reassign-options');
-
-            let html = `
-                <button onclick="assignItemTo('${item.id}', '')"
-                    class="w-full flex items-center justify-between p-2.5 rounded-xl text-sm transition ${!item.assignedTo ? 'bg-slate-100 font-semibold text-slate-900' : 'hover:bg-slate-50 text-slate-600'}">
-                    <span class="flex items-center gap-2.5">
-                        <span class="w-7 h-7 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center text-xs">?</span>
-                        <span>Non assigné</span>
-                    </span>
-                    ${!item.assignedTo ? '<i data-lucide="check" class="w-4 h-4 text-emerald-600"></i>' : ''}
-                </button>
-            `;
-
-            html += members.map(m => {
-                const c = getColorObj(m.colorId);
-                const isSelected = item.assignedTo === m.uid;
-                const isMe = m.uid === currentUser.uid;
-                return `
-                    <button onclick="assignItemTo('${item.id}', '${m.uid}')"
-                        class="w-full flex items-center justify-between p-2.5 rounded-xl text-sm transition ${isSelected ? 'bg-emerald-50 font-semibold text-emerald-950' : 'hover:bg-slate-50 text-slate-700'}">
-                        <span class="flex items-center gap-2.5">
-                            <span class="w-7 h-7 rounded-full text-white flex items-center justify-center text-xs font-bold" style="background-color: ${c.bg}">
-                                ${getInitials(m.name)}
-                            </span>
-                            <span>${escapeHtml(m.name)} ${isMe ? '(Moi)' : ''}</span>
-                        </span>
-                        ${isSelected ? '<i data-lucide="check" class="w-4 h-4 text-emerald-600"></i>' : ''}
-                    </button>
-                `;
-            }).join('');
-
-            optionsEl.innerHTML = html;
-            lucide.createIcons({ nodes: [optionsEl] });
-            openModal('reassign-modal');
-        };
-
-        window.assignItemTo = async function(itemId, memberUid) {
-            if (!currentUser) return;
-            closeModal('reassign-modal');
-            try {
-                const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_items', itemId);
-                await updateDoc(itemRef, { assignedTo: memberUid });
-            } catch (err) {
-                console.error("Erreur réattribution:", err);
-                showToast("Erreur lors de l'attribution", "error");
-            }
-        };
-
-        // ==========================================
-        // 7. SHARE & DELETE ACTIONS
-        // ==========================================
         window.openShareModal = function() {
-            const list = allLists.find(l => l.id === activeListId);
+            var list = getActiveList();
             if (!list) return;
+            document.getElementById('share-list-subtitle').textContent = list.icon + ' ' + list.name;
+            document.getElementById('share-code-display').textContent = list.code;
 
-            document.getElementById('share-modal-list-name').textContent = `${list.icon || '🛒'} ${list.name}`;
-            document.getElementById('share-invite-code').textContent = list.inviteCode;
-
-            const members = Object.values(list.members || {});
-            document.getElementById('share-members-count').textContent = members.length;
-
-            const container = document.getElementById('share-members-list');
-            container.innerHTML = members.map(m => {
-                const c = getColorObj(m.colorId);
-                const isCreator = m.uid === list.createdBy;
-                const isMe = m.uid === currentUser.uid;
-                return `
-                    <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                        <div class="flex items-center gap-3">
-                            <span class="w-9 h-9 rounded-full text-white flex items-center justify-center text-xs font-bold shadow-2xs" style="background-color: ${c.bg}">
-                                ${getInitials(m.name)}
-                            </span>
-                            <div>
-                                <p class="text-sm font-semibold text-slate-800">
-                                    ${escapeHtml(m.name)} ${isMe ? '<span class="text-xs font-normal text-slate-400">(Vous)</span>' : ''}
-                                </p>
-                                <p class="text-[11px] text-slate-400">${isCreator ? 'Créateur de la liste' : 'Membre collaborateur'}</p>
-                            </div>
-                        </div>
-                    </div>
-                `;
+            var members = getListMembers(list);
+            var activeUser = getActiveUser();
+            document.getElementById('share-participants-list').innerHTML = members.map(function(m) {
+                var c = getColor(m.colorId);
+                return '<div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">' +
+                    '<div class="flex items-center gap-2.5">' +
+                        '<span class="w-7 h-7 rounded-full text-white text-xs font-bold flex items-center justify-center" style="background-color:' + c.bg + '">' + getInitials(m.name) + '</span>' +
+                        '<span class="text-xs font-bold text-slate-800">' + escapeHtml(m.name) + (m.id === activeUser.id ? ' (Vous)' : '') + '</span>' +
+                    '</div>' +
+                    '<span class="text-[11px] font-semibold text-emerald-600">Accès complet</span>' +
+                '</div>';
             }).join('');
 
             openModal('share-modal');
         };
 
-        window.copyInviteCode = function() {
-            const code = document.getElementById('share-invite-code').textContent;
-            const tempInput = document.createElement('input');
-            tempInput.value = code;
-            document.body.appendChild(tempInput);
-            tempInput.select();
-            document.execCommand('copy');
-            document.body.removeChild(tempInput);
-            showToast(`Code ${code} copié dans le presse-papier !`);
+        window.copyCurrentListCode = function() {
+            var list = getActiveList();
+            if (!list) return;
+            var code = list.code;
+            try {
+                var tmp = document.createElement('input');
+                tmp.value = code;
+                document.body.appendChild(tmp);
+                tmp.select();
+                document.execCommand('copy');
+                document.body.removeChild(tmp);
+                showToast('Code ' + code + ' copié !');
+            } catch (e) {
+                showToast('Code : ' + code);
+            }
+        };
+
+        window.openListModal = function(tab) {
+            document.getElementById('create-list-name').value = '';
+            document.getElementById('join-list-code').value = '';
+            renderCreateListIcons();
+            switchListTab(tab || 'create');
+            openModal('list-modal');
+        };
+
+        window.switchListTab = function(tab) {
+            var fCreate = document.getElementById('create-list-form');
+            var fJoin = document.getElementById('join-list-form');
+            var bCreate = document.getElementById('tab-create');
+            var bJoin = document.getElementById('tab-join');
+            if (tab === 'create') {
+                fCreate.classList.remove('hidden');
+                fJoin.classList.add('hidden');
+                bCreate.className = 'h-9 rounded-lg bg-white text-slate-900 text-xs font-bold shadow-2xs';
+                bJoin.className = 'h-9 rounded-lg text-slate-600 text-xs font-bold';
+            } else {
+                fCreate.classList.add('hidden');
+                fJoin.classList.remove('hidden');
+                bJoin.className = 'h-9 rounded-lg bg-white text-slate-900 text-xs font-bold shadow-2xs';
+                bCreate.className = 'h-9 rounded-lg text-slate-600 text-xs font-bold';
+            }
+        };
+
+        function renderCreateListIcons() {
+            var container = document.getElementById('create-list-icons');
+            container.innerHTML = LIST_ICONS.map(function(ic) {
+                var active = ic === selectedNewListIcon;
+                return '<button type="button" onclick="selectNewListIcon(\'' + ic + '\')" ' +
+                    'class="h-10 rounded-xl text-lg flex items-center justify-center border ' +
+                    (active ? 'bg-emerald-50 border-emerald-500 scale-105' : 'bg-slate-50 border-slate-200') + '">' + ic + '</button>';
+            }).join('');
+        }
+
+        window.selectNewListIcon = function(ic) {
+            selectedNewListIcon = ic;
+            renderCreateListIcons();
+        };
+
+        document.getElementById('create-list-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var name = document.getElementById('create-list-name').value.trim();
+            if (!name) return;
+
+            var newList = {
+                id: generateId('list'),
+                name: name,
+                icon: selectedNewListIcon,
+                code: 'SHOP-' + Math.floor(1000 + Math.random() * 9000),
+                memberIds: appState.users.map(function(u) { return u.id; })
+            };
+            appState.lists.push(newList);
+            appState.activeListId = newList.id;
+            currentFilter = 'all';
+            currentCategoryFilter = 'all';
+            closeModal('list-modal');
+            commitState();
+            showToast('Liste "' + name + '" créée !');
+        });
+
+        document.getElementById('join-list-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var code = document.getElementById('join-list-code').value.trim().toUpperCase();
+            if (!code) return;
+
+            var found = null;
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].code.toUpperCase() === code) {
+                    found = appState.lists[i];
+                    break;
+                }
+            }
+            if (!found) {
+                // Create a shared list placeholder if user enters an external code
+                found = {
+                    id: generateId('list'),
+                    name: 'Liste partagée (' + code + ')',
+                    icon: '🤝',
+                    code: code,
+                    memberIds: appState.users.map(function(u) { return u.id; })
+                };
+                appState.lists.push(found);
+            } else {
+                var activeUser = getActiveUser();
+                if (found.memberIds.indexOf(activeUser.id) === -1) {
+                    found.memberIds.push(activeUser.id);
+                }
+            }
+
+            appState.activeListId = found.id;
+            closeModal('list-modal');
+            commitState();
+            showToast('Liste "' + found.name + '" ouverte !');
+        });
+
+        window.openRenameModal = function() {
+            var list = getActiveList();
+            if (!list) return;
+            document.getElementById('rename-list-input').value = list.name;
+            openModal('rename-modal');
+        };
+
+        document.getElementById('rename-list-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            var list = getActiveList();
+            var newName = document.getElementById('rename-list-input').value.trim();
+            if (!list || !newName) return;
+            list.name = newName;
+            closeModal('rename-modal');
+            commitState();
+            showToast('Liste renommée');
+        });
+
+        window.confirmDeleteCurrentList = function() {
+            var list = getActiveList();
+            if (!list) return;
+            document.getElementById('confirm-modal-title').textContent = 'Supprimer "' + list.name + '" ?';
+            document.getElementById('confirm-modal-desc').textContent = 'Tous les articles de cette liste seront supprimés.';
+            document.getElementById('confirm-modal-yes').onclick = function() {
+                closeModal('confirm-modal');
+                appState.items = appState.items.filter(function(it) { return it.listId !== list.id; });
+                appState.lists = appState.lists.filter(function(l) { return l.id !== list.id; });
+                appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+                commitState();
+                showToast('Liste supprimée');
+            };
+            openModal('confirm-modal');
         };
 
         window.confirmClearChecked = function() {
-            const checkedItems = activeItems.filter(i => i.checked);
-            if (checkedItems.length === 0) return;
-
-            document.getElementById('confirm-title').textContent = "Nettoyer les articles validés ?";
-            document.getElementById('confirm-message').textContent = `${checkedItems.length} article(s) déjà récupéré(s) seront définitivement retirés de la liste.`;
-            const btn = document.getElementById('confirm-action-btn');
-            btn.onclick = async () => {
-                closeModal('confirm-modal');
-                for (const item of checkedItems) {
-                    await deleteItem(item.id);
-                }
-                showToast("Articles validés nettoyés !");
-            };
-            openModal('confirm-modal');
-        };
-
-        window.confirmDeleteList = function() {
-            const list = allLists.find(l => l.id === activeListId);
+            var list = getActiveList();
             if (!list) return;
-
-            const isCreator = list.createdBy === currentUser.uid;
-            document.getElementById('confirm-title').textContent = isCreator ? "Supprimer cette liste ?" : "Quitter cette liste ?";
-            document.getElementById('confirm-message').textContent = isCreator
-                ? `La liste "${list.name}" et tous ses articles seront supprimés pour tous les membres.`
-                : `Vous n'aurez plus accès à la liste "${list.name}" (vous pourrez la rejoindre à nouveau avec le code).`;
-
-            const btn = document.getElementById('confirm-action-btn');
-            btn.onclick = async () => {
+            document.getElementById('confirm-modal-title').textContent = 'Nettoyer les articles validés ?';
+            document.getElementById('confirm-modal-desc').textContent = 'Les articles déjà cochés dans le panier seront retirés.';
+            document.getElementById('confirm-modal-yes').onclick = function() {
                 closeModal('confirm-modal');
-                try {
-                    const listRef = doc(db, 'artifacts', appId, 'public', 'data', 'shopping_lists', list.id);
-                    if (isCreator) {
-                        for (const item of activeItems) {
-                            await deleteItem(item.id);
-                        }
-                        await deleteDoc(listRef);
-                        showToast("Liste supprimée");
-                    } else {
-                        await updateDoc(listRef, {
-                            memberIds: arrayRemove(currentUser.uid)
-                        });
-                        showToast("Vous avez quitté la liste");
-                    }
-                } catch (err) {
-                    console.error("Erreur suppression/départ liste:", err);
-                    showToast("Une erreur est survenue", "error");
-                }
+                appState.items = appState.items.filter(function(it) {
+                    return !(it.listId === list.id && it.checked);
+                });
+                commitState();
+                showToast('Articles validés nettoyés');
             };
             openModal('confirm-modal');
         };
 
-        // ==========================================
-        // 8. WORKSPACE RENDERING
-        // ==========================================
-        function renderActiveWorkspace() {
-            const emptyState = document.getElementById('empty-workspace');
-            const activeWorkspace = document.getElementById('active-workspace');
+        // 13. Filters & Grouping Controls
+        window.selectList = function(listId) {
+            appState.activeListId = listId;
+            currentFilter = 'all';
+            currentCategoryFilter = 'all';
+            commitState();
+        };
 
-            const list = allLists.find(l => l.id === activeListId);
-            if (!list) {
-                emptyState.classList.remove('hidden');
-                activeWorkspace.classList.add('hidden');
+        window.setFilter = function(filterKey) {
+            if (currentFilter === filterKey && filterKey !== 'all') {
+                currentFilter = 'all';
+            } else {
+                currentFilter = filterKey;
+            }
+            renderApp();
+        };
+
+        window.setCategoryFilter = function(catKey) {
+            currentCategoryFilter = catKey || 'all';
+            renderApp();
+        };
+
+        window.toggleGroupByRayon = function() {
+            groupByRayon = !groupByRayon;
+            document.getElementById('group-mode-label').textContent = groupByRayon ? 'Par rayon' : 'Liste simple';
+            renderApp();
+        };
+
+        window.toggleRayonCollapse = function(catKey) {
+            collapsedRayons[catKey] = !collapsedRayons[catKey];
+            renderApp();
+        };
+
+        window.resetAllFilters = function() {
+            currentFilter = 'all';
+            currentCategoryFilter = 'all';
+            renderApp();
+        };
+
+        // 14. Main Render Engine (Synchronous, <10ms)
+        function renderApp() {
+            var activeUser = getActiveUser();
+            var userColor = getColor(activeUser.colorId);
+
+            // Header Active User Pill
+            var avatarEl = document.getElementById('header-user-avatar');
+            avatarEl.textContent = getInitials(activeUser.name);
+            avatarEl.style.backgroundColor = userColor.bg;
+            document.getElementById('header-user-name').textContent = activeUser.name;
+
+            // Horizontal Lists Tabs
+            var tabsEl = document.getElementById('lists-tabs');
+            tabsEl.innerHTML = appState.lists.map(function(l) {
+                var active = l.id === appState.activeListId;
+                return '<button type="button" onclick="selectList(\'' + l.id + '\')" ' +
+                    'class="shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition ' +
+                    (active ? 'bg-slate-900 text-white shadow-2xs' : 'bg-slate-100 text-slate-700 active:bg-slate-200') + '">' +
+                    '<span>' + escapeHtml(l.icon) + '</span>' +
+                    '<span class="max-w-[130px] truncate">' + escapeHtml(l.name) + '</span>' +
+                '</button>';
+            }).join('');
+
+            var activeList = getActiveList();
+            var emptyStateEl = document.getElementById('empty-list-state');
+            var workspaceEl = document.getElementById('active-list-workspace');
+
+            if (!activeList) {
+                emptyStateEl.classList.remove('hidden');
+                workspaceEl.classList.add('hidden');
                 return;
             }
 
-            emptyState.classList.add('hidden');
-            activeWorkspace.classList.remove('hidden');
+            emptyStateEl.classList.add('hidden');
+            workspaceEl.classList.remove('hidden');
 
-            // 1. Header Info
-            document.getElementById('active-list-icon').textContent = list.icon || '🛒';
-            document.getElementById('active-list-title').textContent = list.name;
-            document.getElementById('active-list-code').textContent = list.inviteCode;
+            // List Header & Progress
+            document.getElementById('active-list-icon').textContent = activeList.icon || '🛒';
+            document.getElementById('active-list-title').textContent = activeList.name;
+            document.getElementById('active-list-code').textContent = activeList.code;
 
-            const membersMap = list.members || {};
-            const membersList = Object.values(membersMap);
+            var members = getListMembers(activeList);
+            document.getElementById('active-members-count').textContent =
+                members.length + (members.length > 1 ? ' membres' : ' membre');
 
-            document.getElementById('active-members-label').textContent =
-                `${membersList.length} ${membersList.length > 1 ? 'membres' : 'membre'}`;
+            // Populate Assignee Dropdown in Add Form
+            var assigneeSelect = document.getElementById('item-assignee-select');
+            var prevVal = assigneeSelect.value;
+            assigneeSelect.innerHTML = '<option value="">👤 Qui le prend ?</option>' + members.map(function(m) {
+                var isMe = m.id === activeUser.id;
+                return '<option value="' + m.id + '">🎯 ' + escapeHtml(m.name) + (isMe ? ' (Moi)' : '') + '</option>';
+            }).join('');
+            if (prevVal) assigneeSelect.value = prevVal;
 
-            document.getElementById('active-members-avatars').innerHTML = membersList.map(m => {
-                const c = getColorObj(m.colorId);
-                return `
-                    <span title="${escapeHtml(m.name)}"
-                        class="inline-flex items-center justify-center w-7 h-7 rounded-full ring-2 ring-white text-[11px] font-bold text-white"
-                        style="background-color: ${c.bg}">
-                        ${getInitials(m.name)}
-                    </span>
-                `;
+            // Populate Category Filter Select (16 categories)
+            var catFilterSelect = document.getElementById('category-filter-select');
+            var sortedCatKeys = Object.keys(CATEGORIES).sort(function(a, b) {
+                return CATEGORIES[a].order - CATEGORIES[b].order;
+            });
+            catFilterSelect.innerHTML = '<option value="all">🏷️ Tous les rayons (16)</option>' + sortedCatKeys.map(function(k) {
+                var c = CATEGORIES[k];
+                return '<option value="' + k + '">' + c.emoji + ' ' + escapeHtml(c.short) + '</option>';
+            }).join('');
+            catFilterSelect.value = currentCategoryFilter;
+
+            // Items for Active List
+            var listItems = appState.items.filter(function(it) { return it.listId === activeList.id; });
+            var totalItems = listItems.length;
+            var checkedCount = listItems.filter(function(it) { return it.checked; }).length;
+            var pct = totalItems === 0 ? 0 : Math.round((checkedCount / totalItems) * 100);
+
+            document.getElementById('progress-label').textContent =
+                checkedCount + ' / ' + totalItems + ' article' + (totalItems > 1 ? 's' : '') + ' récupéré' + (checkedCount > 1 ? 's' : '');
+            document.getElementById('progress-pct').textContent = pct + '%';
+            document.getElementById('progress-bar').style.width = pct + '%';
+
+            // Per-member remaining chips
+            var chipsStrip = document.getElementById('member-chips-strip');
+            chipsStrip.innerHTML = members.map(function(m) {
+                var c = getColor(m.colorId);
+                var remaining = listItems.filter(function(it) { return !it.checked && it.assignedTo === m.id; }).length;
+                var isSelected = currentFilter === 'member:' + m.id;
+                return '<button type="button" onclick="setFilter(\'member:' + m.id + '\')" ' +
+                    'class="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold transition ' +
+                    (isSelected ? 'ring-2 ring-slate-900' : '') + '" ' +
+                    'style="background-color:' + c.light + '; color:' + c.text + '">' +
+                    '<span class="w-2 h-2 rounded-full" style="background-color:' + c.bg + '"></span>' +
+                    '<span>' + escapeHtml(m.name) + ' : ' + remaining + '</span>' +
+                '</button>';
             }).join('');
 
-            // 2. Update Assignee Select Dropdown (preserve current selection if valid)
-            const assigneeSelect = document.getElementById('item-assignee-select');
-            const prevAssignee = assigneeSelect.value;
-            assigneeSelect.innerHTML = `<option value="">👤 Non assigné</option>` + membersList.map(m => {
-                const isMe = m.uid === currentUser.uid;
-                return `<option value="${m.uid}">🎯 ${escapeHtml(m.name)}${isMe ? ' (Moi)' : ''}</option>`;
-            }).join('');
-            if ([...assigneeSelect.options].some(o => o.value === prevAssignee)) {
-                assigneeSelect.value = prevAssignee;
-            }
+            // Filter Pills Row
+            var pendingTotal = listItems.filter(function(it) { return !it.checked; }).length;
+            var myPending = listItems.filter(function(it) { return !it.checked && it.assignedTo === activeUser.id; }).length;
+            var unassignedPending = listItems.filter(function(it) { return !it.checked && !it.assignedTo; }).length;
 
-            // 3. Progress Bar & Member Stats
-            const totalCount = activeItems.length;
-            const checkedCount = activeItems.filter(i => i.checked).length;
-            const pct = totalCount === 0 ? 0 : Math.round((checkedCount / totalCount) * 100);
+            var pills = [
+                { id: 'all', label: 'Tout (' + totalItems + ')' },
+                { id: 'pending', label: 'À prendre (' + pendingTotal + ')' },
+                { id: 'mine', label: 'Mes articles (' + myPending + ')' },
+                { id: 'unassigned', label: 'Non assignés (' + unassignedPending + ')' }
+            ];
 
-            document.getElementById('progress-text').textContent = `${checkedCount} / ${totalCount} article${totalCount > 1 ? 's' : ''} récupéré${checkedCount > 1 ? 's' : ''}`;
-            document.getElementById('progress-percent').textContent = `${pct}%`;
-            document.getElementById('progress-bar').style.width = `${pct}%`;
-
-            // Member breakdown badges
-            const statsStrip = document.getElementById('member-stats-strip');
-            statsStrip.innerHTML = membersList.map(m => {
-                const mItems = activeItems.filter(i => i.assignedTo === m.uid);
-                const mRemaining = mItems.filter(i => !i.checked).length;
-                const c = getColorObj(m.colorId);
-                return `
-                    <button onclick="setFilter('member:${m.uid}')"
-                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition ${currentFilter === 'member:' + m.uid ? 'ring-2 ring-slate-900/20' : ''}"
-                        style="background-color: ${c.light}; color: ${c.text}; border-color: transparent;">
-                        <span class="w-2 h-2 rounded-full" style="background-color: ${c.bg}"></span>
-                        <span>${escapeHtml(m.name)} :</span>
-                        <span class="font-bold">${mRemaining} à prendre</span>
-                    </button>
-                `;
+            document.getElementById('filter-pills-row').innerHTML = pills.map(function(p) {
+                var active = currentFilter === p.id;
+                return '<button type="button" onclick="setFilter(\'' + p.id + '\')" ' +
+                    'class="shrink-0 h-8 px-3 rounded-full text-xs font-bold transition ' +
+                    (active ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-white text-slate-600 border border-slate-200/80') + '">' +
+                    p.label +
+                '</button>';
             }).join('');
 
-            // 4. Filter Pills
-            renderFilterPills(membersList);
+            // Apply Active Filters
+            var filteredItems = listItems.filter(function(it) {
+                if (currentCategoryFilter !== 'all' && it.category !== currentCategoryFilter) return false;
+                if (currentFilter === 'pending') return !it.checked;
+                if (currentFilter === 'mine') return it.assignedTo === activeUser.id;
+                if (currentFilter === 'unassigned') return !it.assignedTo;
+                if (currentFilter.indexOf('member:') === 0) {
+                    var targetUid = currentFilter.split(':')[1];
+                    return it.assignedTo === targetUid;
+                }
+                return true;
+            });
 
-            // 5. Filter & Render Items
-            let filtered = activeItems;
-            if (currentFilter === 'mine') {
-                filtered = activeItems.filter(i => i.assignedTo === currentUser.uid);
-            } else if (currentFilter === 'unassigned') {
-                filtered = activeItems.filter(i => !i.assignedTo);
-            } else if (currentFilter.startsWith('member:')) {
-                const targetUid = currentFilter.split(':')[1];
-                filtered = activeItems.filter(i => i.assignedTo === targetUid);
-            }
+            var pendingItems = filteredItems.filter(function(it) { return !it.checked; });
+            var checkedItems = filteredItems.filter(function(it) { return it.checked; });
 
-            const pendingItems = filtered.filter(i => !i.checked);
-            const checkedItems = filtered.filter(i => i.checked);
-
-            // Show/hide clear checked button
-            const clearBtn = document.getElementById('clear-checked-btn');
-            if (activeItems.some(i => i.checked)) {
+            // Clear Checked Button visibility
+            var clearBtn = document.getElementById('clear-checked-btn');
+            if (checkedCount > 0) {
                 clearBtn.classList.remove('hidden');
             } else {
                 clearBtn.classList.add('hidden');
             }
 
-            renderPendingItems(pendingItems, membersMap);
-            renderCheckedItems(checkedItems, membersMap);
+            // Render Pending Items
+            renderPendingSection(pendingItems);
 
-            const emptyItemsEl = document.getElementById('empty-items-state');
-            if (pendingItems.length === 0 && checkedItems.length === 0) {
-                emptyItemsEl.classList.remove('hidden');
+            // Render Checked Items
+            var checkedSection = document.getElementById('checked-items-section');
+            var checkedContainer = document.getElementById('checked-items-container');
+            if (checkedItems.length > 0) {
+                checkedSection.classList.remove('hidden');
+                document.getElementById('checked-items-count').textContent = checkedItems.length;
+                checkedContainer.innerHTML = checkedItems.map(function(it) {
+                    return renderItemRow(it);
+                }).join('');
             } else {
-                emptyItemsEl.classList.add('hidden');
+                checkedSection.classList.add('hidden');
             }
 
-            lucide.createIcons();
+            // Empty filter state
+            var emptyFilterEl = document.getElementById('empty-filter-state');
+            if (pendingItems.length === 0 && checkedItems.length === 0) {
+                emptyFilterEl.classList.remove('hidden');
+            } else {
+                emptyFilterEl.classList.add('hidden');
+            }
         }
 
-        function renderFilterPills(membersList) {
-            const myPending = activeItems.filter(i => !i.checked && i.assignedTo === currentUser.uid).length;
-            const unassignedPending = activeItems.filter(i => !i.checked && !i.assignedTo).length;
-
-            const pills = [
-                { id: 'all', label: `Tous (${activeItems.length})` },
-                { id: 'mine', label: `Mes articles (${myPending})` },
-                { id: 'unassigned', label: `Non assignés (${unassignedPending})` }
-            ];
-
-            const container = document.getElementById('filter-pills');
-            container.innerHTML = pills.map(p => {
-                const active = currentFilter === p.id;
-                return `
-                    <button onclick="setFilter('${p.id}')"
-                        class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${active
-                            ? 'bg-slate-900 text-white shadow-2xs'
-                            : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'}">
-                        ${p.label}
-                    </button>
-                `;
-            }).join('');
-        }
-
-        window.setFilter = function(filterId) {
-            currentFilter = currentFilter === filterId && filterId !== 'all' ? 'all' : filterId;
-            renderActiveWorkspace();
-        };
-
-        function renderPendingItems(items, membersMap) {
-            const container = document.getElementById('items-pending-container');
-            if (items.length === 0) {
+        function renderPendingSection(pendingItems) {
+            var container = document.getElementById('pending-items-section');
+            if (pendingItems.length === 0) {
                 container.innerHTML = '';
                 return;
             }
 
-            // Group by category
-            const grouped = {};
-            for (const item of items) {
-                const catKey = CATEGORIES[item.category] ? item.category : 'autre';
-                if (!grouped[catKey]) grouped[catKey] = [];
-                grouped[catKey].push(item);
-            }
-
-            const sortedCatKeys = Object.keys(grouped).sort((a, b) => CATEGORIES[a].order - CATEGORIES[b].order);
-
-            container.innerHTML = sortedCatKeys.map(catKey => {
-                const cat = CATEGORIES[catKey];
-                const catItems = grouped[catKey];
-
-                return `
-                    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-                        <div class="px-4 py-2.5 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between">
-                            <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                                <span>${cat.emoji}</span>
-                                <span>${cat.label}</span>
-                            </span>
-                            <span class="text-xs font-semibold text-slate-400">${catItems.length}</span>
-                        </div>
-                        <div class="divide-y divide-slate-100">
-                            ${catItems.map(item => renderItemRow(item, membersMap, false)).join('')}
-                        </div>
-                    </div>
-                `;
-            }).join('');
-        }
-
-        function renderCheckedItems(items, membersMap) {
-            const section = document.getElementById('items-checked-section');
-            const container = document.getElementById('items-checked-container');
-            const countEl = document.getElementById('checked-count');
-
-            if (items.length === 0) {
-                section.classList.add('hidden');
+            if (!groupByRayon) {
+                container.innerHTML = '<div class="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-2xs">' +
+                    pendingItems.map(function(it) { return renderItemRow(it); }).join('') +
+                '</div>';
                 return;
             }
 
-            section.classList.remove('hidden');
-            countEl.textContent = items.length;
-            container.innerHTML = `
-                <div class="bg-white/70 rounded-2xl border border-slate-200/70 divide-y divide-slate-100 overflow-hidden">
-                    ${items.map(item => renderItemRow(item, membersMap, true)).join('')}
-                </div>
-            `;
-        }
-
-        function renderItemRow(item, membersMap, isChecked) {
-            const assignee = item.assignedTo ? membersMap[item.assignedTo] : null;
-            const checker = item.checkedBy ? membersMap[item.checkedBy] : null;
-
-            let assigneeBadgeHtml = '';
-            if (assignee) {
-                const c = getColorObj(assignee.colorId);
-                const isMe = assignee.uid === currentUser.uid;
-                assigneeBadgeHtml = `
-                    <button type="button" onclick="openReassignModal('${item.id}')" title="Cliquer pour changer la personne assignée"
-                        class="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full text-xs font-semibold transition hover:opacity-85 shrink-0"
-                        style="background-color: ${c.light}; color: ${c.text};">
-                        <span class="w-4 h-4 rounded-full text-white flex items-center justify-center text-[9px] font-bold" style="background-color: ${c.bg}">
-                            ${getInitials(assignee.name)}
-                        </span>
-                        <span>${escapeHtml(assignee.name)}${isMe ? ' (Moi)' : ''}</span>
-                    </button>
-                `;
-            } else {
-                assigneeBadgeHtml = `
-                    <button type="button" onclick="openReassignModal('${item.id}')" title="Attribuer à quelqu'un"
-                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-500 transition shrink-0">
-                        <i data-lucide="user-plus" class="w-3 h-3"></i>
-                        <span>Assigner</span>
-                    </button>
-                `;
+            // Group by 16 categories
+            var groups = {};
+            for (var i = 0; i < pendingItems.length; i++) {
+                var key = CATEGORIES[pendingItems[i].category] ? pendingItems[i].category : 'divers';
+                if (!groups[key]) groups[key] = [];
+                groups[key].push(pendingItems[i]);
             }
 
-            return `
-                <div class="group flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50/80 transition">
-                    <div class="flex items-center gap-3.5 min-w-0 flex-1">
-                        <!-- Custom Checkbox -->
-                        <button type="button" onclick="toggleItemCheck('${item.id}', ${isChecked})"
-                            aria-label="${isChecked ? 'Marquer comme non récupéré' : 'Valider cet article'}"
-                            class="checkbox-pop w-6 h-6 rounded-lg flex items-center justify-center border-2 transition shrink-0 ${isChecked
-                                ? 'bg-emerald-500 border-emerald-500 text-white'
-                                : 'border-slate-300 hover:border-emerald-500 bg-white'}">
-                            ${isChecked ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
-                        </button>
+            var orderedKeys = Object.keys(groups).sort(function(a, b) {
+                return CATEGORIES[a].order - CATEGORIES[b].order;
+            });
 
-                        <!-- Product Text & Details -->
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <span class="text-sm font-semibold ${isChecked ? 'line-through text-slate-400' : 'text-slate-800'}">
-                                    ${escapeHtml(item.name)}
-                                </span>
-                                ${item.qty ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">${escapeHtml(item.qty)}</span>` : ''}
-                            </div>
-                            ${isChecked && checker ? `
-                                <p class="text-[11px] text-emerald-600 font-medium mt-0.5">
-                                    ✓ Récupéré par ${escapeHtml(checker.name)}
-                                </p>
-                            ` : ''}
-                        </div>
-                    </div>
+            container.innerHTML = orderedKeys.map(function(catKey) {
+                var cat = CATEGORIES[catKey];
+                var items = groups[catKey];
+                var isCollapsed = !!collapsedRayons[catKey];
 
-                    <!-- Right side: Assignee Badge & Delete -->
-                    <div class="flex items-center gap-2 shrink-0">
-                        ${assigneeBadgeHtml}
-                        <button type="button" onclick="deleteItem('${item.id}')" title="Supprimer l'article"
-                            class="p-1.5 text-slate-300 hover:text-rose-500 rounded-lg opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition">
-                            <i data-lucide="x" class="w-4 h-4"></i>
-                        </button>
-                    </div>
-                </div>
-            `;
+                return '<div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs">' +
+                    '<button type="button" onclick="toggleRayonCollapse(\'' + catKey + '\')" ' +
+                        'class="w-full px-3.5 py-2.5 flex items-center justify-between text-left border-b border-slate-100" ' +
+                        'style="background-color:' + cat.bg + '55">' +
+                        '<span class="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide" style="color:' + cat.text + '">' +
+                            '<span class="text-base">' + cat.emoji + '</span>' +
+                            '<span>' + escapeHtml(cat.label) + '</span>' +
+                        '</span>' +
+                        '<span class="flex items-center gap-2 text-xs font-bold" style="color:' + cat.text + '">' +
+                            '<span class="px-2 py-0.5 rounded-full bg-white/80">' + items.length + '</span>' +
+                            '<span>' + (isCollapsed ? '▸' : '▾') + '</span>' +
+                        '</span>' +
+                    '</button>' +
+                    (!isCollapsed
+                        ? '<div class="divide-y divide-slate-100">' + items.map(function(it) { return renderItemRow(it); }).join('') + '</div>'
+                        : '') +
+                '</div>';
+            }).join('');
         }
 
-        // Start Application
-        lucide.createIcons();
-        initAuth();
+        function renderItemRow(item) {
+            var cat = CATEGORIES[item.category] || CATEGORIES.divers;
+            var assignee = getUserById(item.assignedTo);
+            var checker = getUserById(item.checkedBy);
+            var activeUser = getActiveUser();
+
+            // Assignee pill (right side, 1-tap reassign)
+            var assigneeHtml = '';
+            if (assignee) {
+                var c = getColor(assignee.colorId);
+                var isMe = assignee.id === activeUser.id;
+                assigneeHtml = '<button type="button" onclick="openAssignModal(\'' + item.id + '\')" ' +
+                    'class="h-8 pl-1.5 pr-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 transition active:scale-95" ' +
+                    'style="background-color:' + c.light + '; color:' + c.text + '">' +
+                    '<span class="w-5 h-5 rounded-full text-white text-[9px] font-extrabold flex items-center justify-center" style="background-color:' + c.bg + '">' + getInitials(assignee.name) + '</span>' +
+                    '<span class="max-w-[68px] truncate">' + escapeHtml(assignee.name) + (isMe ? ' •' : '') + '</span>' +
+                '</button>';
+            } else {
+                assigneeHtml = '<button type="button" onclick="openAssignModal(\'' + item.id + '\')" ' +
+                    'class="h-8 px-2.5 rounded-full bg-slate-100 active:bg-slate-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition">' +
+                    '<span>+ Qui ?</span>' +
+                '</button>';
+            }
+
+            return '<div class="flex items-center justify-between gap-2 px-3 py-2.5 min-h-[54px] ' + (item.checked ? 'bg-slate-50/60' : 'bg-white') + '">' +
+                // Left: Large Circular Touch Checkbox + Text & Badges
+                '<div class="flex items-center gap-2.5 min-w-0 flex-1">' +
+                    '<button type="button" onclick="toggleItemCheck(\'' + item.id + '\')" aria-label="Valider" ' +
+                        'class="check-pop w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 transition ' +
+                        (item.checked ? 'bg-emerald-500 border-emerald-500 text-white font-black text-xs' : 'border-slate-300 bg-white active:border-emerald-500') + '">' +
+                        (item.checked ? '✓' : '') +
+                    '</button>' +
+
+                    '<div class="min-w-0 flex-1">' +
+                        '<div class="flex items-center gap-1.5 flex-wrap">' +
+                            '<span class="text-sm font-bold leading-snug ' + (item.checked ? 'line-through text-slate-400' : 'text-slate-900') + '">' +
+                                escapeHtml(item.name) +
+                            '</span>' +
+                            (item.qty
+                                ? '<span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold">' + escapeHtml(item.qty) + '</span>'
+                                : '') +
+                        '</div>' +
+
+                        '<div class="flex items-center gap-1.5 mt-1 flex-wrap">' +
+                            // Clickable Category Pill
+                            '<button type="button" onclick="openCategoryPickerForItem(\'' + item.id + '\')" ' +
+                                'class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold" ' +
+                                'style="background-color:' + cat.bg + '; color:' + cat.text + '">' +
+                                '<span>' + cat.emoji + '</span>' +
+                                '<span>' + escapeHtml(cat.short) + '</span>' +
+                            '</button>' +
+                            // Validation info if checked
+                            (item.checked && checker
+                                ? '<span class="text-[10px] font-semibold text-emerald-600">✓ Pris par ' + escapeHtml(checker.name) + (item.checkedAt ? ' à ' + item.checkedAt : '') + '</span>'
+                                : '') +
+                        '</div>' +
+                    '</div>' +
+                '</div>' +
+
+                // Right: Assignee Pill + Discrete Delete
+                '<div class="flex items-center gap-1 shrink-0">' +
+                    assigneeHtml +
+                    '<button type="button" onclick="deleteItem(\'' + item.id + '\')" aria-label="Supprimer" ' +
+                        'class="w-8 h-8 rounded-full text-slate-300 hover:text-rose-500 active:bg-rose-50 flex items-center justify-center text-xs font-bold">' +
+                        '✕' +
+                    '</button>' +
+                '</div>' +
+            '</div>';
+        }
+
+        // 15. Instant Synchronous Boot (< 50ms)
+        setFormCategory('boucherie', false);
+        renderApp();
     </script>
 </body>
 </html>
