@@ -3,17 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-    <title>PanierPartagé — Listes de Courses Collaboratives</title>
+    <title>Shopping List — Listes de Courses</title>
     <meta name="theme-color" content="#059669">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="PanierPartagé">
     <meta name="mobile-web-app-capable" content="yes">
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='36' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
-    <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='36' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
-    <link id="pwa-manifest-link" rel="manifest" href="">
+    <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='512' height='512' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='38' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
+    <link id="favicon-192" rel="icon" type="image/png" sizes="192x192" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='192' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='38' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
+    <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%23059669'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='38' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M92 128h46l18 90m24 120h204l54-168H156'/%3E%3Ccircle cx='192' cy='404' r='26' fill='%23ffffff'/%3E%3Ccircle cx='364' cy='404' r='26' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E">
+    <link id="pwa-manifest-link" rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22PanierPartag%C3%A9%22%2C%22short_name%22%3A%22PanierPartag%C3%A9%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f8fafc%22%2C%22theme_color%22%3A%22%23059669%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22data%3Aimage%2Fsvg%2Bxml%2C%253Csvg%2520xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%2520width%3D%27512%27%2520height%3D%27512%27%2520viewBox%3D%270%25200%2520512%2520512%27%253E%253Crect%2520width%3D%27512%27%2520height%3D%27512%27%2520fill%3D%27%2523059669%27%2F%253E%253Cg%2520fill%3D%27none%27%2520stroke%3D%27%2523ffffff%27%2520stroke-width%3D%2738%27%2520stroke-linecap%3D%27round%27%2520stroke-linejoin%3D%27round%27%253E%253Cpath%2520d%3D%27M92%2520128h46l18%252090m24%2520120h204l54-168H156%27%2F%253E%253Ccircle%2520cx%3D%27192%27%2520cy%3D%27404%27%2520r%3D%2726%27%2520fill%3D%27%2523ffffff%27%2F%253E%253Ccircle%2520cx%3D%27364%27%2520cy%3D%27404%27%2520r%3D%2726%27%2520fill%3D%27%2523ffffff%27%2F%253E%253C%2Fg%253E%253C%2Fsvg%253E%22%2C%22sizes%22%3A%22512x512%22%2C%22type%22%3A%22image%2Fsvg%2Bxml%22%2C%22purpose%22%3A%22any%20maskable%22%7D%5D%7D">
     <script>
-        // Generate high-res PNG app icon & dynamic PWA manifest for Android & iOS home screens
+        // Upgrade icons & PWA manifest to crisp 512x512 PNG Data URIs (no blob: URLs so Android/Chrome accepts them)
         (function setupMobileAppIcon() {
             try {
                 var size = 512;
@@ -30,7 +31,7 @@
 
                     ctx.strokeStyle = '#ffffff';
                     ctx.fillStyle = '#ffffff';
-                    ctx.lineWidth = 36;
+                    ctx.lineWidth = 38;
                     ctx.lineCap = 'round';
                     ctx.lineJoin = 'round';
 
@@ -52,24 +53,27 @@
                     ctx.fill();
 
                     var pngDataUrl = canvas.toDataURL('image/png');
+                    var fav192 = document.getElementById('favicon-192');
+                    if (fav192) fav192.href = pngDataUrl;
                     var appleLink = document.getElementById('apple-touch-icon-link');
                     if (appleLink) appleLink.href = pngDataUrl;
 
                     var manifestObj = {
                         name: 'PanierPartagé',
                         short_name: 'PanierPartagé',
-                        start_url: window.location.pathname || './',
+                        start_url: window.location.href.split('#')[0],
                         display: 'standalone',
                         background_color: '#f8fafc',
                         theme_color: '#059669',
                         icons: [
-                            { src: pngDataUrl, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+                            { src: pngDataUrl, sizes: '192x192', type: 'image/png', purpose: 'any' },
                             { src: pngDataUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
                         ]
                     };
-                    var manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
                     var manifestLink = document.getElementById('pwa-manifest-link');
-                    if (manifestLink) manifestLink.href = URL.createObjectURL(manifestBlob);
+                    if (manifestLink) {
+                        manifestLink.href = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifestObj));
+                    }
                 }
             } catch (e) {}
         })();
