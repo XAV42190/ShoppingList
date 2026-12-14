@@ -411,8 +411,13 @@
 
                 <div class="pt-2.5 border-t border-emerald-200/70 flex flex-col gap-2">
                     <p class="text-[11px] text-emerald-900/85">
-                        Le nom de la liste, ses membres et tous ses articles sont synchronisés en direct avec ce code. Vous pouvez aussi envoyer un lien complet prêt à ouvrir :
+                        Le nom de la liste, les membres qui rejoignent et tous ses articles sont synchronisés en direct avec ce code.
                     </p>
+                    <button type="button" onclick="forceSyncCurrentList()"
+                        class="w-full h-9 px-3.5 rounded-xl bg-emerald-600/15 border border-emerald-300 text-emerald-950 active:bg-emerald-200 text-xs font-extrabold flex items-center justify-center gap-1.5">
+                        <span>🔄</span>
+                        <span>Actualiser la synchronisation maintenant</span>
+                    </button>
                     <button type="button" onclick="shareFullListSnapshot()"
                         class="w-full h-10 px-3.5 rounded-xl bg-white border border-emerald-300 text-emerald-900 active:bg-emerald-100 text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs">
                         <span>📤</span>
@@ -726,11 +731,11 @@
 
         // 5. Initial Default State (Pre-loaded with Camille, Thomas, Léa & realistic items)
         function createDefaultState() {
-            var u1 = 'u_camille';
-            var u2 = 'u_thomas';
-            var u3 = 'u_lea';
-            var l1 = 'list_semaine';
-            var l2 = 'list_bbq';
+            var u1 = generateId('u');
+            var u2 = generateId('u');
+            var u3 = generateId('u');
+            var l1 = generateId('list');
+            var l2 = generateId('list');
 
             return {
                 activeUserId: u1,
@@ -745,25 +750,25 @@
                         id: l1,
                         name: 'Courses de la semaine',
                         icon: '🛒',
-                        code: 'SHOP-4829',
+                        code: 'SHOP-' + Math.floor(1000 + Math.random() * 9000),
                         memberIds: [u1, u2, u3]
                     },
                     {
                         id: l2,
                         name: 'Barbecue samedi',
                         icon: '🥩',
-                        code: 'SHOP-9104',
+                        code: 'SHOP-' + Math.floor(1000 + Math.random() * 9000),
                         memberIds: [u1, u2, u3]
                     }
                 ],
                 items: [
-                    { id: 'i_1', listId: l1, name: 'Filets de poulet fermier', qty: '600 g', category: 'boucherie', assignedTo: u2, checked: false, checkedBy: null, checkedAt: null },
-                    { id: 'i_2', listId: l1, name: 'Pavés de saumon frais', qty: '3 pavés', category: 'poissonnerie', assignedTo: u1, checked: false, checkedBy: null, checkedAt: null },
-                    { id: 'i_3', listId: l1, name: 'Tomates cerises & Avocats', qty: '1 barquette', category: 'fruits', assignedTo: u3, checked: false, checkedBy: null, checkedAt: null },
-                    { id: 'i_4', listId: l1, name: 'Comté affiné 18 mois', qty: '250 g', category: 'cremerie', assignedTo: '', checked: false, checkedBy: null, checkedAt: null },
-                    { id: 'i_5', listId: l1, name: 'Baguette tradition', qty: '2', category: 'boulangerie', assignedTo: u1, checked: true, checkedBy: u1, checkedAt: '10:42' },
-                    { id: 'i_6', listId: l2, name: 'Merguez & Chipolatas', qty: '12 pcs', category: 'boucherie', assignedTo: u2, checked: false, checkedBy: null, checkedAt: null },
-                    { id: 'i_7', listId: l2, name: 'Crevettes marinées', qty: '500 g', category: 'poissonnerie', assignedTo: u1, checked: false, checkedBy: null, checkedAt: null }
+                    { id: generateId('i'), listId: l1, name: 'Filets de poulet fermier', qty: '600 g', category: 'boucherie', assignedTo: u2, checked: false, checkedBy: null, checkedAt: null },
+                    { id: generateId('i'), listId: l1, name: 'Pavés de saumon frais', qty: '3 pavés', category: 'poissonnerie', assignedTo: u1, checked: false, checkedBy: null, checkedAt: null },
+                    { id: generateId('i'), listId: l1, name: 'Tomates cerises & Avocats', qty: '1 barquette', category: 'fruits', assignedTo: u3, checked: false, checkedBy: null, checkedAt: null },
+                    { id: generateId('i'), listId: l1, name: 'Comté affiné 18 mois', qty: '250 g', category: 'cremerie', assignedTo: '', checked: false, checkedBy: null, checkedAt: null },
+                    { id: generateId('i'), listId: l1, name: 'Baguette tradition', qty: '2', category: 'boulangerie', assignedTo: u1, checked: true, checkedBy: u1, checkedAt: '10:42' },
+                    { id: generateId('i'), listId: l2, name: 'Merguez & Chipolatas', qty: '12 pcs', category: 'boucherie', assignedTo: u2, checked: false, checkedBy: null, checkedAt: null },
+                    { id: generateId('i'), listId: l2, name: 'Crevettes marinées', qty: '500 g', category: 'poissonnerie', assignedTo: u1, checked: false, checkedBy: null, checkedAt: null }
                 ]
             };
         }
@@ -795,8 +800,10 @@
         // =========================================================
         var cloudDb = null;
         var cloudReady = false;
+        var cloudInitPromise = null;
         var cloudListUnsubscribers = {};
         var isApplyingRemoteUpdate = false;
+        var pendingJoinedCodes = {};
 
         function setCloudIndicator(status) {
             var dot = document.getElementById('cloud-sync-dot');
@@ -846,13 +853,18 @@
             }
             if (!targetList) return null;
 
+            var activeUser = getActiveUser();
+            if (activeUser && targetList.memberIds.indexOf(activeUser.id) === -1) {
+                targetList.memberIds.push(activeUser.id);
+            }
+
             var listItems = appState.items.filter(function(it) { return it.listId === listId; });
             var listMembers = appState.users.filter(function(u) {
                 return targetList.memberIds.indexOf(u.id) !== -1;
             });
 
             return {
-                v: 1,
+                v: 2,
                 code: targetList.code.toUpperCase(),
                 list: {
                     id: targetList.id,
@@ -870,10 +882,14 @@
         function mergeRemoteListPayload(payload, switchToIt) {
             if (!payload || !payload.list || !payload.code) return null;
             isApplyingRemoteUpdate = true;
+            var guestWasAdded = false;
+            var targetListId = null;
+
             try {
                 var normCode = String(payload.code).trim().toUpperCase();
+                var activeUser = getActiveUser();
 
-                // 1. Merge remote members into local users catalog without overwriting active user's own profile unless missing
+                // 1. Merge remote members into local users catalog (so owner sees guests & guests see owner)
                 var remoteMembers = Array.isArray(payload.members) ? payload.members : [];
                 for (var m = 0; m < remoteMembers.length; m++) {
                     var rm = remoteMembers[m];
@@ -882,7 +898,7 @@
                     if (!existingUser) {
                         appState.users.push({
                             id: rm.id,
-                            name: rm.name || 'Membre',
+                            name: rm.name || 'Invité',
                             colorId: rm.colorId || 'blue'
                         });
                     } else if (rm.id !== appState.activeUserId && rm.name) {
@@ -900,12 +916,27 @@
                     }
                 }
 
-                var targetListId = existingList ? existingList.id : payload.list.id;
-                var activeUser = getActiveUser();
+                targetListId = existingList ? existingList.id : payload.list.id;
 
                 var mergedMemberIds = Array.isArray(payload.list.memberIds) ? payload.list.memberIds.slice() : [];
+                if (existingList && Array.isArray(existingList.memberIds)) {
+                    for (var em = 0; em < existingList.memberIds.length; em++) {
+                        if (mergedMemberIds.indexOf(existingList.memberIds[em]) === -1) {
+                            mergedMemberIds.push(existingList.memberIds[em]);
+                        }
+                    }
+                }
                 if (activeUser && mergedMemberIds.indexOf(activeUser.id) === -1) {
                     mergedMemberIds.push(activeUser.id);
+                    guestWasAdded = true;
+                }
+
+                // Ensure every member ID has a valid user record
+                for (var idx = 0; idx < mergedMemberIds.length; idx++) {
+                    var mid = mergedMemberIds[idx];
+                    if (!getUserById(mid)) {
+                        appState.users.push({ id: mid, name: 'Invité', colorId: 'cyan' });
+                    }
                 }
 
                 if (existingList) {
@@ -949,57 +980,74 @@
 
                 safeSaveState(appState);
                 renderApp();
-                return existingList;
             } finally {
                 isApplyingRemoteUpdate = false;
             }
+
+            // If this guest just joined and wasn't in the member list yet, push their profile back so the owner sees them immediately
+            if (guestWasAdded && targetListId && cloudReady) {
+                pushListToCloud(targetListId);
+            }
+            return getActiveList();
         }
 
         // Background non-blocking Firestore attachment (uses global __firebase_config if provided by environment)
         function initBackgroundCloudSync() {
-            try {
-                if (typeof window.__firebase_config === 'undefined' || !window.__firebase_config) {
+            if (cloudInitPromise) return cloudInitPromise;
+
+            cloudInitPromise = new Promise(function(resolve) {
+                try {
+                    if (typeof window.__firebase_config === 'undefined' || !window.__firebase_config) {
+                        setCloudIndicator('local');
+                        resolve(false);
+                        return;
+                    }
+                    var cfg = typeof window.__firebase_config === 'string'
+                        ? JSON.parse(window.__firebase_config)
+                        : window.__firebase_config;
+                    if (!cfg || !cfg.apiKey) {
+                        setCloudIndicator('local');
+                        resolve(false);
+                        return;
+                    }
+
+                    var appId = typeof window.__app_id !== 'undefined' ? String(window.__app_id) : 'panier-partage-default';
+                    var baseUrl = 'https://www.gstatic.com/firebasejs/11.6.1/';
+
+                    Promise.all([
+                        import(baseUrl + 'firebase-app.js'),
+                        import(baseUrl + 'firebase-auth.js'),
+                        import(baseUrl + 'firebase-firestore.js')
+                    ]).then(function(mods) {
+                        var fbApp = mods[0].initializeApp(cfg);
+                        var auth = mods[1].getAuth(fbApp);
+                        var db = mods[2].getFirestore(fbApp);
+                        cloudDb = { db: db, appId: appId, fs: mods[2] };
+
+                        var authPromise = (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token)
+                            ? mods[1].signInWithCustomToken(auth, window.__initial_auth_token)
+                            : mods[1].signInAnonymously(auth);
+
+                        return authPromise;
+                    }).then(function() {
+                        cloudReady = true;
+                        setCloudIndicator('online');
+                        // Subscribe first so we never overwrite a newly joined remote list before reading it
+                        subscribeToAllKnownLists();
+                        syncAllLocalListsToCloud();
+                        resolve(true);
+                    }).catch(function() {
+                        cloudReady = false;
+                        setCloudIndicator('local');
+                        resolve(false);
+                    });
+                } catch (e) {
                     setCloudIndicator('local');
-                    return;
+                    resolve(false);
                 }
-                var cfg = typeof window.__firebase_config === 'string'
-                    ? JSON.parse(window.__firebase_config)
-                    : window.__firebase_config;
-                if (!cfg || !cfg.apiKey) {
-                    setCloudIndicator('local');
-                    return;
-                }
+            });
 
-                var appId = typeof window.__app_id !== 'undefined' ? String(window.__app_id) : 'panier-partage-default';
-                var baseUrl = 'https://www.gstatic.com/firebasejs/11.6.1/';
-
-                Promise.all([
-                    import(baseUrl + 'firebase-app.js'),
-                    import(baseUrl + 'firebase-auth.js'),
-                    import(baseUrl + 'firebase-firestore.js')
-                ]).then(function(mods) {
-                    var fbApp = mods[0].initializeApp(cfg);
-                    var auth = mods[1].getAuth(fbApp);
-                    var db = mods[2].getFirestore(fbApp);
-                    cloudDb = { db: db, appId: appId, fs: mods[2] };
-
-                    var authPromise = (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token)
-                        ? mods[1].signInWithCustomToken(auth, window.__initial_auth_token)
-                        : mods[1].signInAnonymously(auth);
-
-                    return authPromise;
-                }).then(function() {
-                    cloudReady = true;
-                    setCloudIndicator('online');
-                    syncAllLocalListsToCloud();
-                    subscribeToAllKnownLists();
-                }).catch(function() {
-                    cloudReady = false;
-                    setCloudIndicator('local');
-                });
-            } catch (e) {
-                setCloudIndicator('local');
-            }
+            return cloudInitPromise;
         }
 
         function getCloudDocRef(code) {
@@ -1011,12 +1059,20 @@
 
         function pushListToCloud(listId) {
             if (!cloudReady || isApplyingRemoteUpdate) return;
+            var targetList = null;
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].id === listId) { targetList = appState.lists[i]; break; }
+            }
+            if (!targetList) return;
+            // Never push an empty placeholder that hasn't finished pulling remote state yet
+            if (pendingJoinedCodes[targetList.code.toUpperCase()]) return;
+
             var payload = buildListSnapshotPayload(listId);
             if (!payload) return;
             var docRef = getCloudDocRef(payload.code);
             if (!docRef) return;
             setCloudIndicator('syncing');
-            cloudDb.fs.setDoc(docRef, payload, { merge: true }).then(function() {
+            cloudDb.fs.setDoc(docRef, payload).then(function() {
                 setCloudIndicator('online');
             }).catch(function() {
                 setCloudIndicator('local');
@@ -1039,6 +1095,7 @@
 
             cloudListUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(docRef, function(snap) {
                 if (snap && snap.exists()) {
+                    delete pendingJoinedCodes[cleanCode];
                     var data = snap.data();
                     mergeRemoteListPayload(data, false);
                 }
@@ -1053,27 +1110,40 @@
         }
 
         function fetchListFromCloudByCode(code) {
-            return new Promise(function(resolve) {
-                if (!cloudReady) {
-                    resolve(null);
-                    return;
-                }
+            var ensureReady = cloudReady ? Promise.resolve(true) : initBackgroundCloudSync();
+            return ensureReady.then(function(ready) {
+                if (!ready || !cloudReady) return null;
                 var docRef = getCloudDocRef(code);
-                if (!docRef) {
-                    resolve(null);
-                    return;
-                }
-                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                if (!docRef) return null;
+                return cloudDb.fs.getDoc(docRef).then(function(snap) {
                     if (snap && snap.exists()) {
-                        resolve(snap.data());
-                    } else {
-                        resolve(null);
+                        return snap.data();
                     }
+                    return null;
                 }).catch(function() {
-                    resolve(null);
+                    return null;
                 });
             });
         }
+
+        window.forceSyncCurrentList = function() {
+            var list = getActiveList();
+            if (!list) return;
+            showToast('Synchronisation en cours...');
+            fetchListFromCloudByCode(list.code).then(function(remoteData) {
+                if (remoteData && remoteData.list) {
+                    delete pendingJoinedCodes[list.code.toUpperCase()];
+                    mergeRemoteListPayload(remoteData, true);
+                    pushListToCloud(list.id);
+                    showToast('Liste à jour (' + (remoteData.items ? remoteData.items.length : 0) + ' articles) !');
+                } else if (cloudReady) {
+                    pushListToCloud(list.id);
+                    showToast('Liste publiée sur le cloud !');
+                } else {
+                    showToast('Mode local actif : utilisez le lien complet pour partager.');
+                }
+            });
+        };
 
         function checkIncomingSharedUrlHash() {
             try {
@@ -1801,6 +1871,7 @@
                 }
 
                 if (remoteData && remoteData.list) {
+                    delete pendingJoinedCodes[code];
                     var syncedList = mergeRemoteListPayload(remoteData, true);
                     if (syncedList) {
                         if (cloudReady) {
@@ -1833,22 +1904,25 @@
                     commitState();
                     showToast('Liste "' + foundLocal.name + '" ouverte !');
                 } else {
-                    // Create or connect to code and subscribe to live updates
+                    // Mark as pending so we never overwrite the owner's remote items with an empty list
+                    pendingJoinedCodes[code] = true;
+                    var activeUser2 = getActiveUser();
                     var created = {
                         id: generateId('list'),
                         name: 'Liste partagée (' + code + ')',
                         icon: '🤝',
                         code: code,
-                        memberIds: appState.users.map(function(u) { return u.id; })
+                        memberIds: activeUser2 ? [activeUser2.id] : []
                     };
                     appState.lists.push(created);
                     appState.activeListId = created.id;
                     closeModal('list-modal');
-                    commitState();
+                    safeSaveState(appState);
+                    renderApp();
                     if (cloudReady) {
                         subscribeToListCode(code);
                     }
-                    showToast('Connecté au code ' + code + ' (utilisez "Partager le lien complet" si hors-cloud).');
+                    showToast('Connecté au code ' + code + ' — en attente des articles...');
                 }
             }
 
