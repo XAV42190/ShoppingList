@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Shopping List — Listes de courses collaboratives</title>
+    <title>PanierPartagé — Listes de courses collaboratives</title>
     <!-- Tailwind CSS CDN (non-blocking visual enhancement; fallback CSS below guarantees instant layout) -->
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -576,8 +576,9 @@
         };
 
         // 2. Safe ID Generator (compatible with old iOS / Android WebViews without crypto.randomUUID)
+        var DEVICE_SESSION_SALT = Math.random().toString(36).slice(2, 8) + '_' + (typeof performance !== 'undefined' ? Math.floor(performance.now() * 1000).toString(36) : Date.now().toString(36));
         function generateId(prefix) {
-            return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+            return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + DEVICE_SESSION_SALT + '_' + Math.random().toString(36).slice(2, 7);
         }
 
         // 3. Protected Storage Layer (localStorage -> sessionStorage -> RAM fallback)
@@ -867,8 +868,17 @@
                 return targetList.memberIds.indexOf(u.id) !== -1;
             });
 
+            var memberDirectory = {};
+            for (var j = 0; j < listMembers.length; j++) {
+                memberDirectory[listMembers[j].id] = {
+                    id: listMembers[j].id,
+                    name: listMembers[j].name,
+                    colorId: listMembers[j].colorId || 'emerald'
+                };
+            }
+
             return {
-                v: 2,
+                v: 3,
                 code: targetList.code.toUpperCase(),
                 list: {
                     id: targetList.id,
@@ -879,42 +889,9 @@
                     memberIds: targetList.memberIds.slice()
                 },
                 members: listMembers,
+                memberDirectory: memberDirectory,
                 items: listItems,
                 deleted: !!targetList.deleted,
-                updatedAt: Date.now()
-            };
-        }
-
-        function buildGuestPresencePatch(listId) {
-            var targetList = null;
-            for (var i = 0; i < appState.lists.length; i++) {
-                if (appState.lists[i].id === listId) { targetList = appState.lists[i]; break; }
-            }
-            if (!targetList) return null;
-            var activeUser = getActiveUser();
-            if (!activeUser) return null;
-
-            if (targetList.memberIds.indexOf(activeUser.id) === -1) {
-                targetList.memberIds.push(activeUser.id);
-            }
-
-            var memberMap = {};
-            var listMembers = appState.users.filter(function(u) {
-                return targetList.memberIds.indexOf(u.id) !== -1;
-            });
-            for (var j = 0; j < listMembers.length; j++) {
-                memberMap[listMembers[j].id] = {
-                    id: listMembers[j].id,
-                    name: listMembers[j].name,
-                    colorId: listMembers[j].colorId || 'blue'
-                };
-            }
-
-            return {
-                code: targetList.code.toUpperCase(),
-                memberIds: targetList.memberIds.slice(),
-                members: listMembers,
-                memberDirectory: memberMap,
                 updatedAt: Date.now()
             };
         }
@@ -937,45 +914,61 @@
                 var activeUser = getActiveUser();
                 if (!activeUser) return;
 
-                // Read latest doc first so we merge our user cleanly without touching owner's items
-                cloudDb.fs.getDoc(docRef).then(function(snap) {
-                    if (snap && snap.exists()) {
-                        var remote = snap.data() || {};
-                        var remoteIds = Array.isArray(remote.list && remote.list.memberIds) ? remote.list.memberIds.slice() : [];
-                        var remoteMembers = Array.isArray(remote.members) ? remote.members.slice() : [];
+                var userRecord = {
+                    id: activeUser.id,
+                    name: activeUser.name,
+                    colorId: activeUser.colorId || 'blue',
+                    joinedAt: Date.now()
+                };
 
-                        if (remoteIds.indexOf(activeUser.id) === -1) {
-                            remoteIds.push(activeUser.id);
-                        }
+                // Atomic field-level update using arrayUnion & dot-notation map key so concurrent joins NEVER overwrite each other or owner's items
+                var atomicUpdate = {
+                    updatedAt: Date.now()
+                };
+                atomicUpdate['memberDirectory.' + activeUser.id] = userRecord;
+                if (typeof cloudDb.fs.arrayUnion === 'function') {
+                    atomicUpdate['list.memberIds'] = cloudDb.fs.arrayUnion(activeUser.id);
+                    atomicUpdate['guestIds'] = cloudDb.fs.arrayUnion(activeUser.id);
+                }
 
-                        var foundMember = false;
-                        for (var k = 0; k < remoteMembers.length; k++) {
-                            if (remoteMembers[k] && remoteMembers[k].id === activeUser.id) {
-                                remoteMembers[k] = { id: activeUser.id, name: activeUser.name, colorId: activeUser.colorId || 'blue' };
-                                foundMember = true;
-                                break;
+                cloudDb.fs.updateDoc(docRef, atomicUpdate).then(function() {
+                    delete pendingMemberBroadcastLists[listId];
+                }).catch(function() {
+                    // Fallback if doc doesn't exist yet or nested map path needs setDoc merge
+                    cloudDb.fs.getDoc(docRef).then(function(snap) {
+                        if (snap && snap.exists()) {
+                            var remote = snap.data() || {};
+                            var remoteIds = Array.isArray(remote.list && remote.list.memberIds) ? remote.list.memberIds.slice() : [];
+                            var remoteMembers = Array.isArray(remote.members) ? remote.members.slice() : [];
+                            var remoteDir = Object.assign({}, remote.memberDirectory || {});
+
+                            if (remoteIds.indexOf(activeUser.id) === -1) remoteIds.push(activeUser.id);
+                            remoteDir[activeUser.id] = userRecord;
+
+                            var foundMember = false;
+                            for (var k = 0; k < remoteMembers.length; k++) {
+                                if (remoteMembers[k] && remoteMembers[k].id === activeUser.id) {
+                                    remoteMembers[k] = userRecord;
+                                    foundMember = true;
+                                    break;
+                                }
                             }
-                        }
-                        if (!foundMember) {
-                            remoteMembers.push({ id: activeUser.id, name: activeUser.name, colorId: activeUser.colorId || 'blue' });
-                        }
+                            if (!foundMember) remoteMembers.push(userRecord);
 
-                        var updatedListObj = Object.assign({}, remote.list || {}, {
-                            memberIds: remoteIds
-                        });
-
-                        return cloudDb.fs.setDoc(docRef, {
-                            list: updatedListObj,
-                            members: remoteMembers,
-                            updatedAt: Date.now()
-                        }, { merge: true }).then(function() {
+                            return cloudDb.fs.setDoc(docRef, {
+                                list: Object.assign({}, remote.list || {}, { memberIds: remoteIds }),
+                                members: remoteMembers,
+                                memberDirectory: remoteDir,
+                                updatedAt: Date.now()
+                            }, { merge: true }).then(function() {
+                                delete pendingMemberBroadcastLists[listId];
+                            });
+                        } else if (!pendingJoinedCodes[targetList.code.toUpperCase()]) {
+                            pushListToCloud(listId);
                             delete pendingMemberBroadcastLists[listId];
-                        });
-                    } else {
-                        pushListToCloud(listId);
-                        delete pendingMemberBroadcastLists[listId];
-                    }
-                }).catch(function() {});
+                        }
+                    }).catch(function() {});
+                });
             };
 
             if (cloudReady) {
@@ -1027,18 +1020,26 @@
                     return null;
                 }
 
-                // 1. Merge remote members into local users catalog (so owner sees guests & guests see owner)
+                // 1. Collect all remote user records from both `members` array and `memberDirectory` map
+                var remoteUsersById = {};
                 var remoteMembers = Array.isArray(payload.members) ? payload.members : [];
+                for (var m0 = 0; m0 < remoteMembers.length; m0++) {
+                    if (remoteMembers[m0] && remoteMembers[m0].id) {
+                        remoteUsersById[remoteMembers[m0].id] = remoteMembers[m0];
+                    }
+                }
                 if (payload.memberDirectory && typeof payload.memberDirectory === 'object') {
                     Object.keys(payload.memberDirectory).forEach(function(k) {
                         var dirUser = payload.memberDirectory[k];
-                        if (dirUser && dirUser.id) remoteMembers.push(dirUser);
+                        if (dirUser && (dirUser.id || k)) {
+                            var uidKey = dirUser.id || k;
+                            remoteUsersById[uidKey] = Object.assign({ id: uidKey }, dirUser);
+                        }
                     });
                 }
 
-                for (var m = 0; m < remoteMembers.length; m++) {
-                    var rm = remoteMembers[m];
-                    if (!rm || !rm.id) continue;
+                Object.keys(remoteUsersById).forEach(function(uidKey) {
+                    var rm = remoteUsersById[uidKey];
                     var existingUser = getUserById(rm.id);
                     if (!existingUser) {
                         appState.users.push({
@@ -1050,7 +1051,7 @@
                         existingUser.name = rm.name;
                         if (rm.colorId) existingUser.colorId = rm.colorId;
                     }
-                }
+                });
 
                 // 2. Find existing list by code or id, or insert it
                 var existingList = null;
@@ -1064,6 +1065,19 @@
                 targetListId = existingList ? existingList.id : payload.list.id;
 
                 var mergedMemberIds = Array.isArray(payload.list.memberIds) ? payload.list.memberIds.slice() : [];
+                if (Array.isArray(payload.guestIds)) {
+                    for (var gIdx = 0; gIdx < payload.guestIds.length; gIdx++) {
+                        if (mergedMemberIds.indexOf(payload.guestIds[gIdx]) === -1) {
+                            mergedMemberIds.push(payload.guestIds[gIdx]);
+                        }
+                    }
+                }
+                Object.keys(remoteUsersById).forEach(function(uidKey) {
+                    if (mergedMemberIds.indexOf(uidKey) === -1) {
+                        mergedMemberIds.push(uidKey);
+                    }
+                });
+
                 if (existingList && Array.isArray(existingList.memberIds)) {
                     for (var em = 0; em < existingList.memberIds.length; em++) {
                         if (mergedMemberIds.indexOf(existingList.memberIds[em]) === -1) {
@@ -1071,14 +1085,15 @@
                         }
                     }
                 }
+
+                var remoteHadMe = activeUser && (
+                    (Array.isArray(payload.list.memberIds) && payload.list.memberIds.indexOf(activeUser.id) !== -1) ||
+                    !!remoteUsersById[activeUser.id]
+                );
                 if (activeUser && mergedMemberIds.indexOf(activeUser.id) === -1) {
                     mergedMemberIds.push(activeUser.id);
                     guestWasAdded = true;
-                }
-
-                // Also check if remote payload didn't yet contain activeUser.id
-                var remoteHadMe = activeUser && Array.isArray(payload.list.memberIds) && payload.list.memberIds.indexOf(activeUser.id) !== -1;
-                if (activeUser && !remoteHadMe) {
+                } else if (activeUser && !remoteHadMe) {
                     guestWasAdded = true;
                 }
 
@@ -1086,7 +1101,12 @@
                 for (var idx = 0; idx < mergedMemberIds.length; idx++) {
                     var mid = mergedMemberIds[idx];
                     if (!getUserById(mid)) {
-                        appState.users.push({ id: mid, name: 'Invité', colorId: 'cyan' });
+                        var dirFallback = remoteUsersById[mid];
+                        appState.users.push({
+                            id: mid,
+                            name: (dirFallback && dirFallback.name) ? dirFallback.name : 'Invité',
+                            colorId: (dirFallback && dirFallback.colorId) ? dirFallback.colorId : 'cyan'
+                        });
                     }
                 }
 
@@ -1108,19 +1128,28 @@
                     appState.lists.push(existingList);
                 }
 
-                // 3. Replace items for this list with the authoritative shared items
+                // 3. Replace items for this list with the authoritative shared items (preserving exact assignedTo user IDs)
                 var incomingItems = Array.isArray(payload.items) ? payload.items : [];
                 appState.items = appState.items.filter(function(it) { return it.listId !== targetListId; });
                 for (var k = 0; k < incomingItems.length; k++) {
                     var inc = incomingItems[k];
                     if (!inc || !inc.name) continue;
+                    var exactAssignee = inc.assignedTo || '';
+                    if (exactAssignee && !getUserById(exactAssignee)) {
+                        var assigneeMeta = remoteUsersById[exactAssignee];
+                        appState.users.push({
+                            id: exactAssignee,
+                            name: (assigneeMeta && assigneeMeta.name) ? assigneeMeta.name : 'Admin',
+                            colorId: (assigneeMeta && assigneeMeta.colorId) ? assigneeMeta.colorId : 'emerald'
+                        });
+                    }
                     appState.items.push({
                         id: inc.id || generateId('item'),
                         listId: targetListId,
                         name: inc.name,
                         qty: inc.qty || '',
                         category: inc.category || 'epicerie_sal',
-                        assignedTo: inc.assignedTo || '',
+                        assignedTo: exactAssignee,
                         checked: !!inc.checked,
                         checkedBy: inc.checkedBy || null,
                         checkedAt: inc.checkedAt || null
