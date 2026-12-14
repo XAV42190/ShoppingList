@@ -700,10 +700,17 @@
         var pendingJoinedCodes = {};
         var pendingGuestAnnouncements = {};
         var knownGuestsByCode = {};
+        var heartbeatIntervalId = null;
 
         function isCodeDeleted(code) {
             var c = String(code || '').trim().toUpperCase();
             return !!(c && appState.deletedCodes && appState.deletedCodes[c]);
+        }
+
+        function isPlaceholderListName(name, code) {
+            var n = String(name || '').trim();
+            var c = String(code || '').trim().toUpperCase();
+            return !n || n === ('Liste ' + c) || n === c;
         }
 
         function setCloudIndicator(status) {
@@ -797,8 +804,9 @@
             }
 
             return {
-                v: 6,
+                v: 7,
                 code: codeUpper,
+                listName: targetList.name,
                 list: {
                     id: targetList.id,
                     name: targetList.name,
@@ -937,6 +945,7 @@
                 name: activeUser.name,
                 colorId: activeUser.colorId || 'blue',
                 code: cleanCode,
+                deviceId: DEVICE_ID,
                 updatedAt: Date.now()
             };
 
@@ -962,12 +971,40 @@
                 }).catch(function() {});
 
                 var listRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
-                var patch = { updatedAt: Date.now() };
-                patch['memberDirectory.' + activeUser.id] = guestRecord;
-                if (typeof cloudDb.fs.arrayUnion === 'function') {
-                    patch['list.memberIds'] = cloudDb.fs.arrayUnion(activeUser.id);
-                }
-                cloudDb.fs.updateDoc(listRef, patch).catch(function() {});
+                cloudDb.fs.getDoc(listRef).then(function(snap) {
+                    if (snap && snap.exists()) {
+                        var existingData = snap.data() || {};
+                        var dir = existingData.memberDirectory && typeof existingData.memberDirectory === 'object'
+                            ? Object.assign({}, existingData.memberDirectory)
+                            : {};
+                        dir[activeUser.id] = guestRecord;
+
+                        var listObj = existingData.list && typeof existingData.list === 'object'
+                            ? Object.assign({}, existingData.list)
+                            : { code: cleanCode };
+                        var mIds = Array.isArray(listObj.memberIds) ? listObj.memberIds.slice() : [];
+                        if (mIds.indexOf(activeUser.id) === -1) mIds.push(activeUser.id);
+                        listObj.memberIds = mIds;
+
+                        var memArr = Array.isArray(existingData.members) ? existingData.members.slice() : [];
+                        var foundInArr = false;
+                        for (var mi = 0; mi < memArr.length; mi++) {
+                            if (memArr[mi] && memArr[mi].id === activeUser.id) {
+                                memArr[mi] = guestRecord;
+                                foundInArr = true;
+                                break;
+                            }
+                        }
+                        if (!foundInArr) memArr.push(guestRecord);
+
+                        return cloudDb.fs.setDoc(listRef, {
+                            list: listObj,
+                            members: memArr,
+                            memberDirectory: dir,
+                            updatedAt: Date.now()
+                        }, { merge: true });
+                    }
+                }).catch(function() {});
             };
 
             if (cloudReady) {
@@ -980,11 +1017,12 @@
         }
 
         function mergeRemoteListPayload(payload, switchToIt) {
-            if (!payload || !payload.list || !payload.code) return null;
+            if (!payload || !payload.code) return null;
             var normCode = String(payload.code).trim().toUpperCase();
+            var remoteListObj = payload.list || {};
 
             if (payload.deleted === true || isCodeDeleted(normCode)) {
-                removeDeletedSharedListLocally(normCode, payload.list.id);
+                removeDeletedSharedListLocally(normCode, remoteListObj.id);
                 return null;
             }
 
@@ -1034,15 +1072,15 @@
 
                 var existingList = null;
                 for (var i = 0; i < appState.lists.length; i++) {
-                    if (appState.lists[i].code.toUpperCase() === normCode || appState.lists[i].id === payload.list.id) {
+                    if (appState.lists[i].code.toUpperCase() === normCode || (remoteListObj.id && appState.lists[i].id === remoteListObj.id)) {
                         existingList = appState.lists[i];
                         break;
                     }
                 }
 
-                targetListId = existingList ? existingList.id : payload.list.id;
+                targetListId = existingList ? existingList.id : (remoteListObj.id || generateId('list'));
 
-                var mergedMemberIds = Array.isArray(payload.list.memberIds) ? payload.list.memberIds.slice() : [];
+                var mergedMemberIds = Array.isArray(remoteListObj.memberIds) ? remoteListObj.memberIds.slice() : [];
                 Object.keys(remoteUsersById).forEach(function(uid) {
                     if (mergedMemberIds.indexOf(uid) === -1) mergedMemberIds.push(uid);
                 });
@@ -1069,14 +1107,20 @@
                     }
                 }
 
-                var resolvedOwnerId = payload.list.ownerId || (existingList && existingList.ownerId) || (mergedMemberIds[0] || null);
-                var resolvedName = (payload.list.name && payload.list.name !== ('Liste ' + normCode))
-                    ? payload.list.name
-                    : (existingList ? existingList.name : (payload.list.name || ('Liste ' + normCode)));
+                var resolvedOwnerId = remoteListObj.ownerId || (existingList && existingList.ownerId) || (mergedMemberIds[0] || null);
+                var candidateRemoteName = String(payload.listName || remoteListObj.name || '').trim();
+                var resolvedName = '';
+                if (!isPlaceholderListName(candidateRemoteName, normCode)) {
+                    resolvedName = candidateRemoteName;
+                } else if (existingList && !isPlaceholderListName(existingList.name, normCode)) {
+                    resolvedName = existingList.name;
+                } else {
+                    resolvedName = candidateRemoteName || ('Liste ' + normCode);
+                }
 
                 if (existingList) {
                     existingList.name = resolvedName;
-                    existingList.icon = payload.list.icon || existingList.icon;
+                    existingList.icon = remoteListObj.icon || existingList.icon;
                     existingList.code = normCode;
                     existingList.ownerId = resolvedOwnerId;
                     existingList.memberIds = mergedMemberIds;
@@ -1084,7 +1128,7 @@
                     existingList = {
                         id: targetListId,
                         name: resolvedName,
-                        icon: payload.list.icon || '🛒',
+                        icon: remoteListObj.icon || '🛒',
                         code: normCode,
                         ownerId: resolvedOwnerId,
                         memberIds: mergedMemberIds
@@ -1095,30 +1139,32 @@
                 amIGuest = activeUser && resolvedOwnerId && resolvedOwnerId !== activeUser.id;
 
                 var incomingItems = Array.isArray(payload.items) ? payload.items : [];
-                appState.items = appState.items.filter(function(it) { return it.listId !== targetListId; });
-                for (var k = 0; k < incomingItems.length; k++) {
-                    var inc = incomingItems[k];
-                    if (!inc || !inc.name) continue;
-                    var exactAssignee = inc.assignedTo || '';
-                    if (exactAssignee && !getUserById(exactAssignee)) {
-                        var aMeta = remoteUsersById[exactAssignee];
-                        appState.users.push({
-                            id: exactAssignee,
-                            name: (aMeta && aMeta.name) ? aMeta.name : 'Admin',
-                            colorId: (aMeta && aMeta.colorId) ? aMeta.colorId : 'emerald'
+                if (Array.isArray(payload.items)) {
+                    appState.items = appState.items.filter(function(it) { return it.listId !== targetListId; });
+                    for (var k = 0; k < incomingItems.length; k++) {
+                        var inc = incomingItems[k];
+                        if (!inc || !inc.name) continue;
+                        var exactAssignee = inc.assignedTo || '';
+                        if (exactAssignee && !getUserById(exactAssignee)) {
+                            var aMeta = remoteUsersById[exactAssignee];
+                            appState.users.push({
+                                id: exactAssignee,
+                                name: (aMeta && aMeta.name) ? aMeta.name : 'Admin',
+                                colorId: (aMeta && aMeta.colorId) ? aMeta.colorId : 'emerald'
+                            });
+                        }
+                        appState.items.push({
+                            id: inc.id || generateId('item'),
+                            listId: targetListId,
+                            name: inc.name,
+                            qty: inc.qty || '',
+                            category: inc.category || 'epicerie_sal',
+                            assignedTo: exactAssignee,
+                            checked: !!inc.checked,
+                            checkedBy: inc.checkedBy || null,
+                            checkedAt: inc.checkedAt || null
                         });
                     }
-                    appState.items.push({
-                        id: inc.id || generateId('item'),
-                        listId: targetListId,
-                        name: inc.name,
-                        qty: inc.qty || '',
-                        category: inc.category || 'epicerie_sal',
-                        assignedTo: exactAssignee,
-                        checked: !!inc.checked,
-                        checkedBy: inc.checkedBy || null,
-                        checkedAt: inc.checkedAt || null
-                    });
                 }
 
                 if (switchToIt) {
@@ -1220,6 +1266,65 @@
                     }
                 }, function() {});
             }
+        }
+
+        function pollAllActiveListsFromCloud() {
+            if (!cloudReady || !cloudDb) return;
+            for (var i = 0; i < appState.lists.length; i++) {
+                (function(lst) {
+                    var cUpper = lst.code.toUpperCase();
+                    if (isCodeDeleted(cUpper)) return;
+                    var isAdmin = isCurrentUserListAdmin(lst);
+                    if (isAdmin) {
+                        var guestsCol = cloudDb.fs.collection(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests');
+                        cloudDb.fs.getDocs(guestsCol).then(function(qSnap) {
+                            if (!qSnap) return;
+                            var foundNew = false;
+                            qSnap.forEach(function(gDoc) {
+                                var g = gDoc.data();
+                                if (g && String(g.code || '').toUpperCase() === cUpper && g.id) {
+                                    if (registerGuestOnListLocally(cUpper, g)) foundNew = true;
+                                }
+                            });
+                            if (foundNew) pushListToCloud(lst.id);
+                        }).catch(function() {});
+                    } else {
+                        announceGuestPresence(cUpper);
+                        var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cUpper);
+                        cloudDb.fs.getDoc(docRef).then(function(snap) {
+                            if (snap && snap.exists()) {
+                                var data = snap.data();
+                                if (data && data.deleted === true) {
+                                    removeDeletedSharedListLocally(cUpper, lst.id);
+                                } else {
+                                    mergeRemoteListPayload(data, false);
+                                }
+                            }
+                        }).catch(function() {});
+                    }
+                })(appState.lists[i]);
+            }
+        }
+
+        function startRealtimeHeartbeat() {
+            if (heartbeatIntervalId) return;
+            heartbeatIntervalId = setInterval(function() {
+                if (cloudReady) {
+                    pollAllActiveListsFromCloud();
+                } else {
+                    for (var i = 0; i < appState.lists.length; i++) {
+                        var l = appState.lists[i];
+                        if (!isCurrentUserListAdmin(l)) {
+                            announceGuestPresence(l.code);
+                            if (syncChannel && isPlaceholderListName(l.name, l.code)) {
+                                try {
+                                    syncChannel.postMessage({ type: 'REQUEST_LIST_BY_CODE', code: l.code.toUpperCase(), senderTab: TAB_INSTANCE_ID });
+                                } catch (e) {}
+                            }
+                        }
+                    }
+                }
+            }, 3000);
         }
 
         function fetchListFromCloudByCode(code) {
@@ -1343,6 +1448,7 @@
                         }
                         subscribeToListCode(lst.code);
                     }
+                    pollAllActiveListsFromCloud();
                     return true;
                 } catch (err) {
                     setCloudIndicator('local');
@@ -2791,6 +2897,7 @@
         checkIncomingUrlSharePayload();
         renderApp();
         initBackgroundCloudSync();
+        startRealtimeHeartbeat();
     </script>
 </body>
 </html>
