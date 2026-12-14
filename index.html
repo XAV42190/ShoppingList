@@ -478,54 +478,53 @@
 
     <!-- ======================== APPLICATION JAVASCRIPT ======================== -->
     <script>
-        // 1. Isolated Per-Tab/Device Session Storage (prevents two tabs on same browser from overwriting each other)
+        // 1. Persistent Device Storage (survives app restarts, mobile reloads, and PWA relaunches)
         window.__MEM_STORE__ = {};
+        var PERSIST_STORAGE_KEY = 'panier_partage_persist_v6';
 
-        function getTabSessionId() {
+        function getDeviceId() {
             try {
-                var sid = window.sessionStorage.getItem('pp_tab_session_v5');
-                if (!sid) {
-                    sid = 'tab_' + Math.random().toString(36).substring(2, 8) + Date.now().toString(36).slice(-4);
-                    window.sessionStorage.setItem('pp_tab_session_v5', sid);
+                var did = window.localStorage.getItem('pp_device_uid_v6');
+                if (!did) {
+                    did = 'dev_' + Math.random().toString(36).substring(2, 8) + Date.now().toString(36).slice(-4);
+                    window.localStorage.setItem('pp_device_uid_v6', did);
                 }
-                return sid;
+                return did;
             } catch (e) {
-                if (!window.__MEM_STORE__.tabSid) {
-                    window.__MEM_STORE__.tabSid = 'tab_' + Math.random().toString(36).substring(2, 8);
+                if (!window.__MEM_STORE__.deviceUid) {
+                    window.__MEM_STORE__.deviceUid = 'dev_' + Math.random().toString(36).substring(2, 8);
                 }
-                return window.__MEM_STORE__.tabSid;
+                return window.__MEM_STORE__.deviceUid;
             }
         }
 
-        var TAB_SESSION_ID = getTabSessionId();
-        var STORAGE_KEY = 'panier_partage_v5_' + TAB_SESSION_ID;
+        var DEVICE_ID = getDeviceId();
+        var TAB_INSTANCE_ID = 'inst_' + Math.random().toString(36).substring(2, 7);
 
         function generateId(prefix) {
-            return (prefix || 'id') + '_' + TAB_SESSION_ID + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7);
+            return (prefix || 'id') + '_' + DEVICE_ID + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7);
         }
 
         function safeLoadState() {
             try {
-                var raw = window.sessionStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(STORAGE_KEY);
+                var raw = window.localStorage.getItem(PERSIST_STORAGE_KEY);
                 if (raw) return JSON.parse(raw);
             } catch (e) {}
-            return window.__MEM_STORE__[STORAGE_KEY] || null;
+            return window.__MEM_STORE__[PERSIST_STORAGE_KEY] || null;
         }
 
         function safeSaveState(stateObj) {
-            window.__MEM_STORE__[STORAGE_KEY] = stateObj;
+            window.__MEM_STORE__[PERSIST_STORAGE_KEY] = stateObj;
             try {
-                var serialized = JSON.stringify(stateObj);
-                window.sessionStorage.setItem(STORAGE_KEY, serialized);
-                window.localStorage.setItem(STORAGE_KEY, serialized);
+                window.localStorage.setItem(PERSIST_STORAGE_KEY, JSON.stringify(stateObj));
             } catch (e) {}
         }
 
-        // Cross-tab realtime sync channel (shares individual list changes, never overwrites whole state)
+        // Cross-tab realtime sync channel
         var syncChannel = null;
         try {
             if (typeof BroadcastChannel !== 'undefined') {
-                syncChannel = new BroadcastChannel('panier_partage_realtime_v5');
+                syncChannel = new BroadcastChannel('panier_partage_realtime_v6');
             }
         } catch (e) {
             syncChannel = null;
@@ -635,14 +634,16 @@
             return results;
         }
 
-        // 5. Clean Initial State (No old demo lists or fake hardcoded names overwriting user data)
-        function createCleanInitialState() {
+        // 5. Initial State (Created ONLY once per device, then persisted permanently)
+        function createInitialDeviceState() {
             var myUserId = generateId('user');
             var firstListId = generateId('list');
             var shortSuffix = Math.floor(1000 + Math.random() * 9000);
-            var myName = 'Utilisateur ' + shortSuffix;
+            var myName = 'Moi (' + shortSuffix + ')';
 
             return {
+                version: 6,
+                deviceId: DEVICE_ID,
                 activeUserId: myUserId,
                 users: [
                     { id: myUserId, name: myName, colorId: 'emerald' }
@@ -658,15 +659,19 @@
                         memberIds: [myUserId]
                     }
                 ],
-                items: []
+                items: [],
+                deletedCodes: {}
             };
         }
 
         var appState = safeLoadState();
         if (!appState || !Array.isArray(appState.users) || appState.users.length === 0) {
-            appState = createCleanInitialState();
+            appState = createInitialDeviceState();
             safeSaveState(appState);
         }
+        if (!Array.isArray(appState.lists)) appState.lists = [];
+        if (!Array.isArray(appState.items)) appState.items = [];
+        if (!appState.deletedCodes || typeof appState.deletedCodes !== 'object') appState.deletedCodes = {};
 
         // Transient UI State
         var formCategory = 'fruits';
@@ -684,7 +689,7 @@
         var selectedNewListIcon = '🛒';
 
         // =========================================================
-        // 6. REALTIME COLLABORATIVE ENGINE (FIRESTORE FLAT COLLECTIONS + BROADCAST + SNAPSHOT URL)
+        // 6. REALTIME COLLABORATIVE & CLOUD PERSISTENCE ENGINE
         // =========================================================
         var cloudDb = null;
         var cloudReady = false;
@@ -694,8 +699,12 @@
         var isApplyingRemoteUpdate = false;
         var pendingJoinedCodes = {};
         var pendingGuestAnnouncements = {};
-        var deletedListCodes = {};
         var knownGuestsByCode = {};
+
+        function isCodeDeleted(code) {
+            var c = String(code || '').trim().toUpperCase();
+            return !!(c && appState.deletedCodes && appState.deletedCodes[c]);
+        }
 
         function setCloudIndicator(status) {
             var dot = document.getElementById('cloud-status-dot');
@@ -704,16 +713,16 @@
             if (!dot || !txt || !pill) return;
             if (status === 'online') {
                 dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
-                txt.textContent = 'Connecté';
+                txt.textContent = 'Sauvegardé';
                 pill.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700';
             } else if (status === 'syncing') {
                 dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse';
                 txt.textContent = 'Synchro...';
                 pill.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700';
             } else {
-                dot.className = 'w-1.5 h-1.5 rounded-full bg-sky-500';
-                txt.textContent = 'En ligne';
-                pill.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-700';
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+                txt.textContent = 'Enregistré';
+                pill.className = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700';
             }
         }
 
@@ -788,7 +797,7 @@
             }
 
             return {
-                v: 5,
+                v: 6,
                 code: codeUpper,
                 list: {
                     id: targetList.id,
@@ -801,16 +810,34 @@
                 members: listMembers,
                 memberDirectory: memberDirectory,
                 items: listItems,
-                deleted: !!targetList.deleted,
+                deleted: isCodeDeleted(codeUpper),
                 updatedAt: Date.now()
             };
+        }
+
+        function saveDeviceAccountToCloud() {
+            if (!cloudReady || !cloudDb) return;
+            try {
+                var accountDoc = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'user_accounts', DEVICE_ID);
+                cloudDb.fs.setDoc(accountDoc, {
+                    deviceId: DEVICE_ID,
+                    activeUserId: appState.activeUserId,
+                    users: appState.users,
+                    activeListId: appState.activeListId,
+                    lists: appState.lists,
+                    items: appState.items,
+                    deletedCodes: appState.deletedCodes,
+                    updatedAt: Date.now()
+                }, { merge: true }).catch(function() {});
+            } catch (e) {}
         }
 
         function removeDeletedSharedListLocally(normCode, listId, customMsg) {
             var codeUpper = String(normCode || '').trim().toUpperCase();
             if (codeUpper) {
-                deletedListCodes[codeUpper] = true;
+                appState.deletedCodes[codeUpper] = true;
                 delete pendingJoinedCodes[codeUpper];
+                delete pendingGuestAnnouncements[codeUpper];
                 if (cloudListUnsubscribers[codeUpper]) {
                     try { cloudListUnsubscribers[codeUpper](); } catch (e1) {}
                     delete cloudListUnsubscribers[codeUpper];
@@ -828,33 +855,40 @@
                     break;
                 }
             }
-            if (!deletedListObj) return false;
 
-            var delName = deletedListObj.name;
-            var delId = deletedListObj.id;
-            delete pendingGuestAnnouncements[codeUpper];
-            appState.items = appState.items.filter(function(it) { return it.listId !== delId; });
-            appState.lists = appState.lists.filter(function(l) { return l.id !== delId; });
-            if (appState.activeListId === delId) {
-                appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+            if (deletedListObj) {
+                var delName = deletedListObj.name;
+                var delId = deletedListObj.id;
+                appState.items = appState.items.filter(function(it) { return it.listId !== delId; });
+                appState.lists = appState.lists.filter(function(l) { return l.id !== delId; });
+                if (appState.activeListId === delId) {
+                    appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+                }
+                safeSaveState(appState);
+                saveDeviceAccountToCloud();
+
+                if (syncChannel) {
+                    try {
+                        syncChannel.postMessage({ type: 'LIST_DELETED', code: codeUpper, listId: delId, name: delName, senderTab: TAB_INSTANCE_ID });
+                    } catch (e3) {}
+                }
+                renderApp();
+                setTimeout(function() {
+                    showToast(customMsg || ('La liste "' + delName + '" a été supprimée.'), true);
+                }, 60);
+                return true;
             }
+
             safeSaveState(appState);
-
-            if (syncChannel) {
-                try {
-                    syncChannel.postMessage({ type: 'LIST_DELETED', code: codeUpper, listId: delId, name: delName, senderTab: TAB_SESSION_ID });
-                } catch (e3) {}
-            }
-            renderApp();
-            setTimeout(function() {
-                showToast(customMsg || ('La liste "' + delName + '" a été supprimée par son administrateur.'), true);
-            }, 60);
-            return true;
+            saveDeviceAccountToCloud();
+            return false;
         }
 
         function registerGuestOnListLocally(normCode, guestUser) {
             if (!guestUser || !guestUser.id) return false;
             var codeUpper = String(normCode || '').trim().toUpperCase();
+            if (isCodeDeleted(codeUpper)) return false;
+
             if (!knownGuestsByCode[codeUpper]) knownGuestsByCode[codeUpper] = {};
             var isNew = !knownGuestsByCode[codeUpper][guestUser.id];
             knownGuestsByCode[codeUpper][guestUser.id] = {
@@ -886,6 +920,7 @@
             }
             if (listUpdated || isNew) {
                 safeSaveState(appState);
+                saveDeviceAccountToCloud();
                 renderApp();
             }
             return isNew;
@@ -893,7 +928,7 @@
 
         function announceGuestPresence(code) {
             var cleanCode = String(code || '').trim().toUpperCase();
-            if (!cleanCode || deletedListCodes[cleanCode]) return;
+            if (!cleanCode || isCodeDeleted(cleanCode)) return;
             var activeUser = getActiveUser();
             if (!activeUser) return;
 
@@ -905,14 +940,13 @@
                 updatedAt: Date.now()
             };
 
-            // Broadcast across local tabs immediately
             if (syncChannel) {
                 try {
                     syncChannel.postMessage({
                         type: 'GUEST_JOINED',
                         code: cleanCode,
                         guest: guestRecord,
-                        senderTab: TAB_SESSION_ID
+                        senderTab: TAB_INSTANCE_ID
                     });
                 } catch (e) {}
             }
@@ -921,14 +955,12 @@
 
             var writeToCloud = function() {
                 if (!cloudReady || !cloudDb) return;
-                // Write to top-level flat collection `shared_list_guests` (avoids nested subcollection rules!)
                 var guestDocId = cleanCode + '__' + activeUser.id;
                 var guestRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests', guestDocId);
                 cloudDb.fs.setDoc(guestRef, guestRecord, { merge: true }).then(function() {
                     delete pendingGuestAnnouncements[cleanCode];
                 }).catch(function() {});
 
-                // Also update memberDirectory on parent list doc if it exists
                 var listRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
                 var patch = { updatedAt: Date.now() };
                 patch['memberDirectory.' + activeUser.id] = guestRecord;
@@ -951,7 +983,7 @@
             if (!payload || !payload.list || !payload.code) return null;
             var normCode = String(payload.code).trim().toUpperCase();
 
-            if (payload.deleted === true || deletedListCodes[normCode]) {
+            if (payload.deleted === true || isCodeDeleted(normCode)) {
                 removeDeletedSharedListLocally(normCode, payload.list.id);
                 return null;
             }
@@ -963,7 +995,6 @@
             try {
                 var activeUser = getActiveUser();
 
-                // 1. Gather all remote members from payload
                 var remoteUsersById = {};
                 var remoteMembers = Array.isArray(payload.members) ? payload.members : [];
                 for (var m0 = 0; m0 < remoteMembers.length; m0++) {
@@ -1001,7 +1032,6 @@
                     }
                 });
 
-                // 2. Match existing list by code or id
                 var existingList = null;
                 for (var i = 0; i < appState.lists.length; i++) {
                     if (appState.lists[i].code.toUpperCase() === normCode || appState.lists[i].id === payload.list.id) {
@@ -1064,7 +1094,6 @@
 
                 amIGuest = activeUser && resolvedOwnerId && resolvedOwnerId !== activeUser.id;
 
-                // 3. Synchronize items for this list
                 var incomingItems = Array.isArray(payload.items) ? payload.items : [];
                 appState.items = appState.items.filter(function(it) { return it.listId !== targetListId; });
                 for (var k = 0; k < incomingItems.length; k++) {
@@ -1097,6 +1126,7 @@
                 }
 
                 safeSaveState(appState);
+                saveDeviceAccountToCloud();
                 renderApp();
             } finally {
                 isApplyingRemoteUpdate = false;
@@ -1116,19 +1146,18 @@
             }
             if (!targetList) return;
             var codeUpper = targetList.code.toUpperCase();
-            if (deletedListCodes[codeUpper] || pendingJoinedCodes[codeUpper]) return;
+            if (isCodeDeleted(codeUpper) || pendingJoinedCodes[codeUpper]) return;
 
             var payload = buildListSnapshotPayload(listId);
             if (!payload) return;
 
-            // Broadcast immediately to other open tabs on the same browser
             if (syncChannel) {
                 try {
                     syncChannel.postMessage({
                         type: 'LIST_SYNC',
                         code: codeUpper,
                         payload: payload,
-                        senderTab: TAB_SESSION_ID
+                        senderTab: TAB_INSTANCE_ID
                     });
                 } catch (e) {}
             }
@@ -1146,9 +1175,8 @@
         function subscribeToListCode(code) {
             if (!cloudReady || !cloudDb) return;
             var cleanCode = String(code || '').trim().toUpperCase();
-            if (!cleanCode || deletedListCodes[cleanCode]) return;
+            if (!cleanCode || isCodeDeleted(cleanCode)) return;
 
-            // 1. Listen to main list document
             if (!cloudListUnsubscribers[cleanCode]) {
                 var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
                 var sawExisting = false;
@@ -1168,7 +1196,6 @@
                 }, function() {});
             }
 
-            // 2. Listen to flat `shared_list_guests` collection (Simple collection query without compound where/orderBy)
             if (!cloudGuestUnsubscribers[cleanCode] && typeof cloudDb.fs.collection === 'function') {
                 var guestsCol = cloudDb.fs.collection(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests');
                 cloudGuestUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(guestsCol, function(qSnap) {
@@ -1230,7 +1257,7 @@
                         removeDeletedSharedListLocally(codeUpper, list.id);
                     } else if (cloudReady) {
                         pushListToCloud(list.id);
-                        showToast('Liste publiée et synchronisée !');
+                        showToast('Liste publiée et sauvegardée !');
                     }
                     return;
                 }
@@ -1248,7 +1275,7 @@
                     }
                     showToast('Liste "' + remoteData.list.name + '" synchronisée !');
                 } else {
-                    showToast('Synchronisation terminée.');
+                    showToast('Données enregistrées localement.');
                 }
             });
         };
@@ -1283,12 +1310,32 @@
                     cloudReady = true;
                     setCloudIndicator('online');
 
+                    // Reconcile any deleted codes from cloud account backup if local storage was cleared
+                    try {
+                        var accountRef = fbFsMod.doc(db, 'artifacts', appId, 'public', 'data', 'user_accounts', DEVICE_ID);
+                        var accSnap = await fbFsMod.getDoc(accountRef);
+                        if (accSnap && accSnap.exists()) {
+                            var accData = accSnap.data();
+                            if (accData && accData.deletedCodes) {
+                                Object.keys(accData.deletedCodes).forEach(function(dc) {
+                                    if (accData.deletedCodes[dc]) {
+                                        appState.deletedCodes[dc] = true;
+                                        removeDeletedSharedListLocally(dc, null);
+                                    }
+                                });
+                            }
+                        }
+                    } catch (eAcc) {}
+
+                    saveDeviceAccountToCloud();
+
                     Object.keys(pendingGuestAnnouncements).forEach(function(codeKey) {
                         announceGuestPresence(codeKey);
                     });
 
                     for (var i = 0; i < appState.lists.length; i++) {
                         var lst = appState.lists[i];
+                        if (isCodeDeleted(lst.code)) continue;
                         if (isCurrentUserListAdmin(lst)) {
                             pushListToCloud(lst.id);
                         } else {
@@ -1305,22 +1352,38 @@
             return cloudInitPromise;
         }
 
-        // Cross-tab BroadcastChannel listener (for testing Admin + Guest in 2 tabs on the same device)
+        // Storage event listener so multiple tabs on the same browser stay in sync immediately
+        window.addEventListener('storage', function(ev) {
+            if (ev && ev.key === PERSIST_STORAGE_KEY && ev.newValue) {
+                try {
+                    var fresh = JSON.parse(ev.newValue);
+                    if (fresh && Array.isArray(fresh.users)) {
+                        appState = fresh;
+                        renderApp();
+                    }
+                } catch (e) {}
+            }
+        });
+
+        // Cross-tab BroadcastChannel listener
         if (syncChannel) {
             syncChannel.onmessage = function(event) {
-                if (!event || !event.data || event.data.senderTab === TAB_SESSION_ID) return;
+                if (!event || !event.data || event.data.senderTab === TAB_INSTANCE_ID) return;
                 var msg = event.data;
                 if (msg.type === 'LIST_DELETED') {
                     removeDeletedSharedListLocally(msg.code, msg.listId);
                 } else if (msg.type === 'LIST_SYNC' && msg.payload) {
                     var codeU = String(msg.code || '').toUpperCase();
+                    if (isCodeDeleted(codeU)) return;
                     var haveIt = appState.lists.some(function(l) { return l.code.toUpperCase() === codeU; });
-                    if (haveIt || pendingJoinedCodes[codeU]) {
+                    var wasPending = !!pendingJoinedCodes[codeU];
+                    if (haveIt || wasPending) {
                         delete pendingJoinedCodes[codeU];
-                        mergeRemoteListPayload(msg.payload, !!pendingJoinedCodes[codeU]);
+                        mergeRemoteListPayload(msg.payload, wasPending);
                     }
                 } else if (msg.type === 'GUEST_JOINED' && msg.guest && msg.code) {
                     var cU = String(msg.code).toUpperCase();
+                    if (isCodeDeleted(cU)) return;
                     var isNew = registerGuestOnListLocally(cU, msg.guest);
                     for (var i = 0; i < appState.lists.length; i++) {
                         if (appState.lists[i].code.toUpperCase() === cU && isCurrentUserListAdmin(appState.lists[i])) {
@@ -1352,6 +1415,7 @@
                 if (rawToken) {
                     var decoded = decodeShareSnapshot(rawToken);
                     if (decoded && decoded.list && decoded.code) {
+                        delete appState.deletedCodes[String(decoded.code).toUpperCase()];
                         var joined = mergeRemoteListPayload(decoded, true);
                         if (joined) {
                             announceGuestPresence(joined.code);
@@ -1370,6 +1434,7 @@
         // 7. State Helpers & Persistence
         function commitState() {
             safeSaveState(appState);
+            saveDeviceAccountToCloud();
             if (!isApplyingRemoteUpdate && appState.activeListId) {
                 var actList = getActiveList();
                 if (actList) {
@@ -2137,6 +2202,7 @@
             if (possibleToken) {
                 var decoded = decodeShareSnapshot(possibleToken);
                 if (decoded && decoded.list && decoded.code) {
+                    delete appState.deletedCodes[String(decoded.code).toUpperCase()];
                     var imported = mergeRemoteListPayload(decoded, true);
                     if (imported) {
                         announceGuestPresence(imported.code);
@@ -2153,6 +2219,7 @@
             if (code.indexOf('SHOP-') !== 0 && /^\d{4}$/.test(code)) {
                 code = 'SHOP-' + code;
             }
+            delete appState.deletedCodes[code];
 
             for (var i = 0; i < appState.lists.length; i++) {
                 if (appState.lists[i].code.toUpperCase() === code) {
@@ -2172,10 +2239,9 @@
             pendingJoinedCodes[code] = true;
             showToast('Connexion à la liste ' + code + '...');
 
-            // Also ask any open local tabs on the same browser immediately
             if (syncChannel) {
                 try {
-                    syncChannel.postMessage({ type: 'REQUEST_LIST_BY_CODE', code: code, senderTab: TAB_SESSION_ID });
+                    syncChannel.postMessage({ type: 'REQUEST_LIST_BY_CODE', code: code, senderTab: TAB_INSTANCE_ID });
                 } catch (e2) {}
             }
 
@@ -2188,10 +2254,11 @@
                 if (remoteData && remoteData.list) {
                     if (remoteData.deleted === true) {
                         delete pendingJoinedCodes[code];
+                        appState.deletedCodes[code] = true;
+                        safeSaveState(appState);
                         showToast('Cette liste a été supprimée par son administrateur.', true);
                         return;
                     }
-                    delete deletedListCodes[code];
                     delete pendingJoinedCodes[code];
                     var syncedList = mergeRemoteListPayload(remoteData, true);
                     if (syncedList) {
@@ -2203,7 +2270,6 @@
                     }
                 }
 
-                // Fallback if cloud unreachable or cross-tab response arriving asynchronously
                 var alreadyArrivedViaTab = null;
                 for (var idx = 0; idx < appState.lists.length; idx++) {
                     if (appState.lists[idx].code.toUpperCase() === code) {
@@ -2232,6 +2298,7 @@
                 appState.activeListId = joinedId;
                 closeModal('list-modal');
                 safeSaveState(appState);
+                saveDeviceAccountToCloud();
                 renderApp();
                 announceGuestPresence(code);
                 subscribeToListCode(code);
@@ -2266,7 +2333,7 @@
         function broadcastListDeletionToCloud(list) {
             if (!list || !list.code) return;
             var cleanCode = String(list.code).trim().toUpperCase();
-            deletedListCodes[cleanCode] = true;
+            appState.deletedCodes[cleanCode] = true;
             if (cloudListUnsubscribers[cleanCode]) {
                 try { cloudListUnsubscribers[cleanCode](); } catch (e) {}
                 delete cloudListUnsubscribers[cleanCode];
@@ -2279,7 +2346,7 @@
                 if (!cloudReady || !cloudDb) return;
                 var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
                 cloudDb.fs.setDoc(docRef, {
-                    v: 5,
+                    v: 6,
                     code: cleanCode,
                     deleted: true,
                     deletedAt: Date.now(),
@@ -2318,6 +2385,7 @@
                         var leftId = list.id;
                         var leftName = list.name;
                         var leftCode = list.code.toUpperCase();
+                        appState.deletedCodes[leftCode] = true;
                         if (cloudListUnsubscribers[leftCode]) {
                             try { cloudListUnsubscribers[leftCode](); } catch (e) {}
                             delete cloudListUnsubscribers[leftCode];
@@ -2330,6 +2398,7 @@
                         appState.lists = appState.lists.filter(function(l) { return l.id !== leftId; });
                         appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
                         safeSaveState(appState);
+                        saveDeviceAccountToCloud();
                         renderApp();
                         showToast('Vous avez quitté "' + leftName + '"');
                     }
