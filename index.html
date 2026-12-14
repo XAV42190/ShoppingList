@@ -42,6 +42,13 @@
         .check-pop:active {
             transform: scale(0.88);
         }
+        @keyframes pulseMic {
+            0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.45); }
+            50% { transform: scale(1.06); box-shadow: 0 0 0 8px rgba(225, 29, 72, 0); }
+        }
+        .mic-listening {
+            animation: pulseMic 1.2s infinite ease-in-out;
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-900 flex flex-col min-h-[100dvh] selection:bg-emerald-100">
@@ -56,48 +63,54 @@
     <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"></div>
 
     <!-- =========================================================
-         TOP MOBILE-FIRST HEADER
+         TOP MOBILE-FIRST HEADER (ZERO OVERLAP ON SMALL SCREENS)
     ========================================================== -->
     <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
         <div class="max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 pb-2.5">
-            <!-- Row 1: Brand + Active User Switcher + Share/Household Button -->
-            <div class="flex items-center justify-between gap-2">
+            <!-- Row 1: Brand Title on top, User Switcher & Foyer/Partage cleanly wrapped below on mobile -->
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                 <!-- Brand -->
-                <div class="flex items-center gap-2 min-w-0">
-                    <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
-                        🛒
+                <div class="flex items-center justify-between gap-2 min-w-0">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
+                            🛒
+                        </div>
+                        <div class="min-w-0">
+                            <h1 class="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 leading-none truncate">
+                                PanierPartagé
+                            </h1>
+                            <p class="text-[11px] text-emerald-600 font-semibold mt-0.5 truncate">
+                                Courses collaboratives en direct
+                            </p>
+                        </div>
                     </div>
-                    <div class="min-w-0">
-                        <h1 class="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 leading-none truncate">
-                            PanierPartagé
-                        </h1>
-                        <p class="text-[11px] text-emerald-600 font-semibold mt-0.5 flex items-center gap-1">
-                <!-- Right Controls: Active User Pill + Quick Edit Pencil + Foyer/Partage Button -->
-                <div class="flex items-center gap-1.5 shrink-0">
+                </div>
+
+                <!-- Controls Row (Clean flex-wrap with >= 40px touch targets, never overlaps) -->
+                <div class="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
                     <!-- Quick Active User Switcher Pill & Direct Profile Edit -->
-                    <div class="flex items-center rounded-full bg-slate-100 border border-slate-200/80 p-0.5">
+                    <div class="flex items-center rounded-full bg-slate-100 border border-slate-200/80 p-0.5 min-w-0">
                         <button type="button" onclick="openAccountModal(false)" title="Changer d'utilisateur ou gérer le foyer"
-                            class="h-9 flex items-center gap-1.5 pl-1.5 pr-2 rounded-full active:bg-slate-200 transition">
+                            class="h-10 flex items-center gap-1.5 pl-2 pr-2.5 rounded-full active:bg-slate-200 transition min-w-0">
                             <span id="header-user-avatar" class="w-6 h-6 rounded-full text-white text-[11px] font-bold flex items-center justify-center shrink-0" style="background-color:#059669">
                                 CA
                             </span>
-                            <span id="header-user-name" class="text-xs font-bold text-slate-800 max-w-[72px] truncate">
+                            <span id="header-user-name" class="text-xs font-bold text-slate-800 max-w-[96px] sm:max-w-[110px] truncate">
                                 Camille
                             </span>
-                            <span class="text-[10px] text-slate-400">▼</span>
+                            <span class="text-[10px] text-slate-400 shrink-0">▼</span>
                         </button>
                         <button type="button" onclick="openAccountModal(true)" title="Modifier mon nom et ma couleur" aria-label="Modifier mon profil"
-                            class="w-8 h-8 rounded-full bg-white active:bg-emerald-50 text-slate-600 hover:text-emerald-700 flex items-center justify-center text-xs shadow-2xs border border-slate-200/60 transition">
+                            class="w-9 h-9 rounded-full bg-white active:bg-emerald-50 text-slate-600 hover:text-emerald-700 flex items-center justify-center text-xs shadow-2xs border border-slate-200/60 transition shrink-0">
                             ✏️
                         </button>
                     </div>
 
-                    <!-- Foyer / Partage Button -->
+                    <!-- Foyer & Partage Button -->
                     <button type="button" onclick="openShareModal()"
-                        class="tap-target px-3 py-1.5 rounded-full bg-slate-900 active:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition">
+                        class="h-10 px-3.5 rounded-full bg-slate-900 active:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition shrink-0">
                         <span>👥</span>
-                        <span class="hidden sm:inline">Foyer / Partage</span>
-                        <span class="sm:hidden">Partage</span>
+                        <span>Foyer &amp; Partage</span>
                     </button>
                 </div>
             </div>
@@ -156,53 +169,86 @@
                                     ✏️
                                 </button>
                             </div>
-                            <div class="flex items-center gap-2 mt-0.5 flex-wrap">
-                                <button type="button" onclick="copyCurrentListCode()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-mono text-[11px] font-bold">
-                                    <span>Code :</span>
-                                    <span id="active-list-code">SHOP-4829</span>
-                                    <span>📋</span>
+                            <div class="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 flex-wrap">
+                                <button type="button" onclick="copyCurrentListCode()" class="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/70">
+                                    <span id="active-list-code">SHOP-4829</span> 📋
                                 </button>
-                                <span id="active-members-count" class="text-[11px] text-slate-500 font-medium">3 membres</span>
+                                <span>•</span>
+                                <span id="active-members-count" class="font-semibold">3 membres</span>
                             </div>
                         </div>
                     </div>
 
                     <button type="button" onclick="confirmDeleteCurrentList()" title="Supprimer cette liste"
-                        class="p-2 text-slate-400 hover:text-rose-600 rounded-xl active:bg-rose-50 transition text-sm shrink-0">
+                        class="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 text-xs transition shrink-0">
                         🗑️
                     </button>
                 </div>
 
                 <!-- Progress Bar -->
-                <div class="mt-3 pt-2.5 border-t border-slate-100">
-                    <div class="flex items-center justify-between text-xs font-semibold mb-1.5">
-                        <span id="progress-label" class="text-slate-600">0 / 0 articles récupérés</span>
-                        <span id="progress-pct" class="text-emerald-600 font-bold">0%</span>
+                <div class="mt-3">
+                    <div class="flex items-center justify-between text-[11px] font-bold text-slate-600 mb-1">
+                        <span id="progress-label">0 / 0 article récupéré</span>
+                        <span id="progress-pct" class="text-emerald-700">0%</span>
                     </div>
                     <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                         <div id="progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: 0%"></div>
                     </div>
-
-                    <!-- Per-Member Remaining Chips -->
-                    <div id="member-chips-strip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2.5 pt-0.5"></div>
                 </div>
+
+                <!-- Per-Member Quick Filter Chips -->
+                <div id="member-chips-strip" class="mt-3 pt-2.5 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
             </section>
 
-            <!-- Thumb-Friendly Add Product Form -->
+            <!-- Thumb-Friendly Add Product Form + Voice Dictation -->
             <section class="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs">
                 <form id="add-item-form" class="space-y-2.5">
-                    <!-- Line 1: Product Name + Auto-detected Category Badge -->
-                    <div class="flex items-center gap-2 bg-slate-50 border border-slate-200/80 focus-within:border-emerald-500 focus-within:bg-white rounded-xl px-3 py-2 transition">
+                    <!-- Line 1: Product Name + Voice Mic Button + Auto-detected Category Badge -->
+                    <div id="input-bar-wrapper" class="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 focus-within:border-emerald-500 focus-within:bg-white rounded-xl pl-3 pr-2 py-1.5 transition">
                         <span class="text-emerald-600 font-bold text-base shrink-0">+</span>
                         <input type="text" id="item-name-input" required autocomplete="off"
-                            placeholder="Ajouter un produit (ex: Poulet, Saumon, Lait...)"
+                            placeholder="Ajouter ou dicter (ex: 2 kg de pommes...)"
                             class="flex-1 min-w-0 bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none">
+
+                        <!-- Voice Dictation Mic Button -->
+                        <button type="button" id="voice-mic-btn" onclick="toggleVoiceDictation()"
+                            title="Dicter un ou plusieurs produits à la voix" aria-label="Dictée vocale"
+                            class="w-10 h-10 rounded-xl bg-white border border-slate-200/90 text-slate-700 active:scale-95 flex items-center justify-center text-base shrink-0 shadow-2xs transition">
+                            <span id="voice-mic-icon">🎙️</span>
+                        </button>
+
                         <!-- Clickable detected category pill -->
                         <button type="button" id="detected-cat-btn" onclick="openCategoryPickerForForm()"
-                            class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition border border-black/5"
+                            class="shrink-0 h-9 inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-bold transition border border-black/5"
                             style="background-color:#fee2e2; color:#991b1b;">
                             <span id="detected-cat-emoji">🥩</span>
-                            <span id="detected-cat-short" class="max-w-[90px] truncate">Boucherie</span>
+                            <span id="detected-cat-short" class="max-w-[78px] sm:max-w-[96px] truncate">Boucherie</span>
+                        </button>
+                    </div>
+
+                    <!-- Voice Status / Feedback Banner -->
+                    <div id="voice-status-banner" class="hidden rounded-xl px-3 py-2 text-xs font-semibold flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span id="voice-status-dot" class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0"></span>
+                            <span id="voice-status-text" class="truncate">Écoute en cours... Parlez maintenant</span>
+                        </div>
+                        <button type="button" onclick="stopVoiceDictation(true)" class="text-[11px] font-extrabold underline shrink-0">
+                            Arrêter
+                        </button>
+                    </div>
+
+                    <!-- Multi-Item Voice Confirmation Bar (when user dictates e.g. "du pain et 6 œufs") -->
+                    <div id="voice-multi-banner" class="hidden rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[11px] font-extrabold text-emerald-900">
+                                🎙️ <span id="voice-multi-count">2</span> articles détectés à la voix :
+                            </span>
+                            <button type="button" onclick="dismissVoiceMultiBanner()" class="text-[11px] font-bold text-slate-500">✕</button>
+                        </div>
+                        <div id="voice-multi-chips" class="flex flex-wrap gap-1.5"></div>
+                        <button type="button" onclick="confirmAddAllVoiceItems()"
+                            class="w-full h-10 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white text-xs font-extrabold shadow-2xs">
+                            ✅ Ajouter tous ces articles à la liste
                         </button>
                     </div>
 
@@ -1483,6 +1529,284 @@
             currentFilter = 'all';
             currentCategoryFilter = 'all';
             renderApp();
+        };
+
+        // =========================================================
+        // 13b. SMART FRENCH VOICE DICTATION (Web Speech API)
+        // =========================================================
+        var speechRecognition = null;
+        var isVoiceListening = false;
+        var pendingVoiceMultiItems = [];
+
+        var FRENCH_NUMBER_WORDS = {
+            'un': '1', 'une': '1', 'deux': '2', 'trois': '3', 'quatre': '4',
+            'cinq': '5', 'six': '6', 'sept': '7', 'huit': '8', 'neuf': '9',
+            'dix': '10', 'douze': '12', 'demi': '0,5', 'un demi': '0,5'
+        };
+
+        function capitalizeFirst(str) {
+            if (!str) return '';
+            return str.charAt(0).toUpperCase() + str.slice(1);
+        }
+
+        function parseSpokenSegment(rawSegment) {
+            var text = String(rawSegment || '').trim();
+            if (!text) return null;
+
+            // Remove leading polite/filler words ("ajoute", "mets", "il faut", "du", "de la", "des", "de l'")
+            text = text.replace(/^(?:ajoute(?:r)?|mets|mettre|prendre|prends|il faut|ach[èe]te(?:r)?)\s+/i, '');
+
+            var qty = '';
+            var product = text;
+
+            // Replace leading French number words ("deux kilos de pommes" -> "2 kilos de pommes")
+            var lower = text.toLowerCase();
+            var numWords = Object.keys(FRENCH_NUMBER_WORDS);
+            for (var i = 0; i < numWords.length; i++) {
+                var w = numWords[i];
+                var reWord = new RegExp('^' + w + '\\b', 'i');
+                if (reWord.test(lower)) {
+                    text = text.replace(reWord, FRENCH_NUMBER_WORDS[w]);
+                    break;
+                }
+            }
+
+            // Pattern 1: Number + Unit + "de/d'" + Product (e.g., "2 kilos de pommes", "500 grammes de poulet", "3 litres de lait", "2 packs d'eau")
+            var unitMatch = text.match(/^(\d+(?:[.,]\d+)?)\s*(kilos?|kg|grammes?|gr?|litres?|l|centilitres?|cl|millilitres?|ml|paquets?|bo[îi]tes?|bouteilles?|tranches?|packs?|pots?|sachets?|barquettes?|morceaux?|gousses?|t[êe]tes?)\s+(?:de\s+|d['’]\s*|des\s+|du\s+)?(.+)$/i);
+            if (unitMatch) {
+                var num = unitMatch[1];
+                var rawUnit = unitMatch[2].toLowerCase();
+                var normUnit = rawUnit;
+                if (/^kilo/.test(rawUnit)) normUnit = 'kg';
+                else if (/^gramme|^gr?$/.test(rawUnit)) normUnit = 'g';
+                else if (/^litre|^l$/.test(rawUnit)) normUnit = 'L';
+                else if (/^centilitre|^cl$/.test(rawUnit)) normUnit = 'cL';
+                else if (/^millilitre|^ml$/.test(rawUnit)) normUnit = 'mL';
+
+                qty = num + ' ' + normUnit;
+                product = unitMatch[3].trim();
+            } else {
+                // Pattern 2: Number + Product without unit (e.g., "6 œufs", "4 yaourts", "2 baguettes")
+                var countMatch = text.match(/^(\d+)\s+(?:de\s+|d['’]\s*)?(.+)$/i);
+                if (countMatch) {
+                    qty = countMatch[1];
+                    product = countMatch[2].trim();
+                } else {
+                    // Strip French partitive articles ("du pain" -> "Pain", "des tomates" -> "Tomates", "de l'huile" -> "Huile")
+                    product = text.replace(/^(?:du|de\s+la|de\s+l['’]|des|le|la|l['’]|les|un|une)\s+/i, '').trim();
+                }
+            }
+
+            product = capitalizeFirst(product);
+            if (!product) return null;
+
+            return {
+                name: product,
+                qty: qty,
+                category: detectCategoryFromText(product)
+            };
+        }
+
+        function parseSpokenUtterance(transcript) {
+            // Split on commas, semicolons, " et ", or " plus "
+            var parts = String(transcript || '')
+                .split(/\s*(?:,|;|\bet\b|\bpuis\b)\s*/i)
+                .map(function(p) { return p.trim(); })
+                .filter(Boolean);
+
+            var results = [];
+            for (var i = 0; i < parts.length; i++) {
+                var parsed = parseSpokenSegment(parts[i]);
+                if (parsed) results.push(parsed);
+            }
+            return results;
+        }
+
+        function setVoiceListeningUI(listening, customMsg, isError) {
+            isVoiceListening = listening;
+            var micBtn = document.getElementById('voice-mic-btn');
+            var micIcon = document.getElementById('voice-mic-icon');
+            var banner = document.getElementById('voice-status-banner');
+            var dot = document.getElementById('voice-status-dot');
+            var txt = document.getElementById('voice-status-text');
+
+            if (listening) {
+                micBtn.className = 'w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center text-base shrink-0 shadow-sm mic-listening transition';
+                micIcon.textContent = '⏹️';
+                banner.className = 'rounded-xl px-3 py-2 text-xs font-semibold flex items-center justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-800';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0';
+                txt.textContent = customMsg || 'Écoute en cours… Dictez votre produit (ex: 2 kg de pommes)';
+                banner.classList.remove('hidden');
+            } else {
+                micBtn.className = 'w-10 h-10 rounded-xl bg-white border border-slate-200/90 text-slate-700 active:scale-95 flex items-center justify-center text-base shrink-0 shadow-2xs transition';
+                micIcon.textContent = '🎙️';
+                if (customMsg) {
+                    banner.className = 'rounded-xl px-3 py-2 text-xs font-semibold flex items-center justify-between gap-2 ' +
+                        (isError ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'bg-emerald-50 border border-emerald-200 text-emerald-900');
+                    dot.className = 'w-2 h-2 rounded-full shrink-0 ' + (isError ? 'bg-amber-500' : 'bg-emerald-500');
+                    txt.textContent = customMsg;
+                    banner.classList.remove('hidden');
+                } else {
+                    banner.classList.add('hidden');
+                }
+            }
+        }
+
+        window.toggleVoiceDictation = function() {
+            if (isVoiceListening) {
+                stopVoiceDictation(true);
+                return;
+            }
+
+            var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) {
+                setVoiceListeningUI(false, 'Dictée vocale indisponible sur ce navigateur. Saisissez le produit au clavier.', true);
+                document.getElementById('item-name-input').focus();
+                return;
+            }
+
+            dismissVoiceMultiBanner();
+
+            try {
+                speechRecognition = new SpeechRec();
+                speechRecognition.lang = 'fr-FR';
+                speechRecognition.interimResults = true;
+                speechRecognition.maxAlternatives = 1;
+                speechRecognition.continuous = false;
+
+                var finalTranscript = '';
+
+                speechRecognition.onstart = function() {
+                    setVoiceListeningUI(true, 'Écoute en cours… Parlez maintenant');
+                };
+
+                speechRecognition.onresult = function(event) {
+                    var interim = '';
+                    for (var i = event.resultIndex; i < event.results.length; i++) {
+                        var piece = event.results[i][0].transcript;
+                        if (event.results[i].isFinal) {
+                            finalTranscript += piece;
+                        } else {
+                            interim += piece;
+                        }
+                    }
+                    var liveText = (finalTranscript || interim).trim();
+                    if (liveText) {
+                        document.getElementById('voice-status-text').textContent = '« ' + liveText + ' »';
+                    }
+                };
+
+                speechRecognition.onerror = function(event) {
+                    var errCode = event && event.error ? event.error : 'unknown';
+                    var friendly = 'Micro indisponible. Vous pouvez taper votre article directement.';
+                    if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+                        friendly = 'Accès au micro refusé. Autorisez le micro dans les réglages ou utilisez le clavier.';
+                    } else if (errCode === 'no-speech') {
+                        friendly = 'Aucune voix détectée. Appuyez sur 🎙️ pour réessayer.';
+                    } else if (errCode === 'network') {
+                        friendly = 'Connexion requise pour la reconnaissance vocale. Saisie clavier disponible.';
+                    }
+                    setVoiceListeningUI(false, friendly, true);
+                };
+
+                speechRecognition.onend = function() {
+                    var spoken = finalTranscript.trim();
+                    if (!spoken) {
+                        if (isVoiceListening) {
+                            setVoiceListeningUI(false, null, false);
+                        }
+                        return;
+                    }
+
+                    var parsedItems = parseSpokenUtterance(spoken);
+                    if (parsedItems.length === 0) {
+                        setVoiceListeningUI(false, null, false);
+                        return;
+                    }
+
+                    if (parsedItems.length === 1) {
+                        var single = parsedItems[0];
+                        document.getElementById('item-name-input').value = single.name;
+                        if (single.qty) {
+                            document.getElementById('item-qty-input').value = single.qty;
+                        }
+                        formCategoryManuallySet = false;
+                        setFormCategory(single.category, false);
+                        setVoiceListeningUI(false, 'Dicté : « ' + single.name + (single.qty ? ' (' + single.qty + ')' : '') + ' » — vérifiez ou cliquez sur Ajouter', false);
+                        document.getElementById('item-name-input').focus();
+                    } else {
+                        // Multiple items dictated (e.g. "du pain et 6 œufs")
+                        pendingVoiceMultiItems = parsedItems;
+                        setVoiceListeningUI(false, null, false);
+                        showVoiceMultiBanner(parsedItems);
+                    }
+                };
+
+                speechRecognition.start();
+            } catch (e) {
+                setVoiceListeningUI(false, 'Impossible de démarrer le micro sur cet appareil. Utilisez le clavier.', true);
+            }
+        };
+
+        window.stopVoiceDictation = function(manualStop) {
+            if (speechRecognition) {
+                try {
+                    speechRecognition.stop();
+                } catch (e) {}
+            }
+            if (manualStop) {
+                setVoiceListeningUI(false, null, false);
+            }
+        };
+
+        function showVoiceMultiBanner(items) {
+            var banner = document.getElementById('voice-multi-banner');
+            var countEl = document.getElementById('voice-multi-count');
+            var chipsEl = document.getElementById('voice-multi-chips');
+            countEl.textContent = items.length;
+
+            chipsEl.innerHTML = items.map(function(it) {
+                var cat = CATEGORIES[it.category] || CATEGORIES.divers;
+                return '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white border border-emerald-200 text-slate-800">' +
+                    '<span>' + cat.emoji + '</span>' +
+                    '<span>' + escapeHtml(it.name) + '</span>' +
+                    (it.qty ? '<span class="text-emerald-700">(' + escapeHtml(it.qty) + ')</span>' : '') +
+                '</span>';
+            }).join('');
+
+            banner.classList.remove('hidden');
+        }
+
+        window.dismissVoiceMultiBanner = function() {
+            pendingVoiceMultiItems = [];
+            var banner = document.getElementById('voice-multi-banner');
+            if (banner) banner.classList.add('hidden');
+        };
+
+        window.confirmAddAllVoiceItems = function() {
+            var activeList = getActiveList();
+            if (!activeList || pendingVoiceMultiItems.length === 0) return;
+            var assigneeVal = document.getElementById('item-assignee-select').value || '';
+            var count = pendingVoiceMultiItems.length;
+
+            for (var i = 0; i < pendingVoiceMultiItems.length; i++) {
+                var it = pendingVoiceMultiItems[i];
+                appState.items.push({
+                    id: generateId('item'),
+                    listId: activeList.id,
+                    name: it.name,
+                    qty: it.qty || '',
+                    category: it.category || 'epicerie_sal',
+                    assignedTo: assigneeVal,
+                    checked: false,
+                    checkedBy: null,
+                    checkedAt: null
+                });
+            }
+
+            dismissVoiceMultiBanner();
+            commitState();
+            showToast(count + ' articles ajoutés à la voix !');
         };
 
         // 14. Main Render Engine (Synchronous, <10ms)
