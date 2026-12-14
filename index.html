@@ -109,7 +109,7 @@
                     <!-- Foyer & Partage Button -->
                     <button type="button" onclick="openShareModal()"
                         class="h-10 px-3.5 rounded-full bg-slate-900 active:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition shrink-0">
-                        <span>👥</span>
+                        <span id="cloud-sync-dot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="Synchronisation active"></span>
                         <span>Foyer &amp; Partage</span>
                     </button>
                 </div>
@@ -395,20 +395,30 @@
             </div>
 
             <!-- Invite Code Card -->
-            <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-4">
-                <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 block mb-1">
-                    Code d'invitation de cette liste
-                </span>
-                <div class="flex items-center justify-between gap-2">
-                    <code id="share-code-display" class="font-mono text-2xl font-black text-emerald-950 tracking-wider">SHOP-4829</code>
-                    <button type="button" onclick="copyCurrentListCode()" class="h-10 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5">
-                        <span>📋</span>
-                        <span>Copier le code</span>
+            <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-4 space-y-3">
+                <div>
+                    <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 block mb-1">
+                        Code d'invitation de cette liste
+                    </span>
+                    <div class="flex items-center justify-between gap-2">
+                        <code id="share-code-display" class="font-mono text-2xl font-black text-emerald-950 tracking-wider">SHOP-4829</code>
+                        <button type="button" onclick="copyCurrentListCode()" class="h-10 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5">
+                            <span>📋</span>
+                            <span>Copier le code</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="pt-2.5 border-t border-emerald-200/70 flex flex-col gap-2">
+                    <p class="text-[11px] text-emerald-900/85">
+                        Le nom de la liste, ses membres et tous ses articles sont synchronisés en direct avec ce code. Vous pouvez aussi envoyer un lien complet prêt à ouvrir :
+                    </p>
+                    <button type="button" onclick="shareFullListSnapshot()"
+                        class="w-full h-10 px-3.5 rounded-xl bg-white border border-emerald-300 text-emerald-900 active:bg-emerald-100 text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs">
+                        <span>📤</span>
+                        <span>Partager le lien complet (avec tous les articles)</span>
                     </button>
                 </div>
-                <p class="text-[11px] text-emerald-800/80 mt-2">
-                    Envoyez ce code à un proche pour qu'il rejoigne la liste et coche les articles en direct.
-                </p>
             </div>
 
             <!-- Participants on this list -->
@@ -464,15 +474,15 @@
 
             <form id="join-list-form" class="space-y-3.5 hidden">
                 <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Saisir un code d'invitation</label>
-                    <input type="text" id="join-list-code" required maxlength="12" placeholder="Ex: SHOP-4829"
-                        class="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-center text-lg font-bold uppercase tracking-wider outline-none focus:border-emerald-500">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Saisir un code ou coller un lien partagé</label>
+                    <input type="text" id="join-list-code" required placeholder="Ex: SHOP-4829 ou lien..."
+                        class="w-full h-12 px-3.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-center text-base font-bold tracking-wider outline-none focus:border-emerald-500">
                     <p class="text-[11px] text-slate-500 mt-1.5">
-                        Astuce : saisissez un code partagé par un autre utilisateur (ou testez avec un code de liste existante).
+                        Récupère automatiquement le nom de la liste, les participants et tous les articles déjà ajoutés.
                     </p>
                 </div>
-                <button type="submit" class="w-full h-11 rounded-xl bg-slate-900 text-white text-sm font-bold">
-                    Rejoindre cette liste
+                <button type="submit" id="join-list-submit-btn" class="w-full h-11 rounded-xl bg-slate-900 text-white text-sm font-bold">
+                    Rejoindre et récupérer les articles
                 </button>
             </form>
         </div>
@@ -780,12 +790,321 @@
         var selectedNewMemberColor = 'amber';
         var selectedNewListIcon = '🛒';
 
+        // =========================================================
+        // 5b. NON-BLOCKING CLOUD SYNC + URL SNAPSHOT CODEC
+        // =========================================================
+        var cloudDb = null;
+        var cloudReady = false;
+        var cloudListUnsubscribers = {};
+        var isApplyingRemoteUpdate = false;
+
+        function setCloudIndicator(status) {
+            var dot = document.getElementById('cloud-sync-dot');
+            if (!dot) return;
+            if (status === 'online') {
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+                dot.title = 'Synchronisation Cloud temps réel active';
+            } else if (status === 'syncing') {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0';
+                dot.title = 'Synchronisation en cours...';
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-sky-400 shrink-0';
+                dot.title = 'Mode local / lien partageable actif';
+            }
+        }
+
+        function encodeUtf8Base64(str) {
+            try {
+                var bytes = new TextEncoder().encode(str);
+                var bin = '';
+                for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+                return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            } catch (e) {
+                return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            }
+        }
+
+        function decodeUtf8Base64(b64) {
+            try {
+                var norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+                while (norm.length % 4) norm += '=';
+                var bin = atob(norm);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return new TextDecoder().decode(bytes);
+            } catch (e) {
+                var norm2 = b64.replace(/-/g, '+').replace(/_/g, '/');
+                while (norm2.length % 4) norm2 += '=';
+                return decodeURIComponent(escape(atob(norm2)));
+            }
+        }
+
+        function buildListSnapshotPayload(listId) {
+            var targetList = null;
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].id === listId) { targetList = appState.lists[i]; break; }
+            }
+            if (!targetList) return null;
+
+            var listItems = appState.items.filter(function(it) { return it.listId === listId; });
+            var listMembers = appState.users.filter(function(u) {
+                return targetList.memberIds.indexOf(u.id) !== -1;
+            });
+
+            return {
+                v: 1,
+                code: targetList.code.toUpperCase(),
+                list: {
+                    id: targetList.id,
+                    name: targetList.name,
+                    icon: targetList.icon || '🛒',
+                    code: targetList.code.toUpperCase(),
+                    memberIds: targetList.memberIds.slice()
+                },
+                members: listMembers,
+                items: listItems,
+                updatedAt: Date.now()
+            };
+        }
+
+        function mergeRemoteListPayload(payload, switchToIt) {
+            if (!payload || !payload.list || !payload.code) return null;
+            isApplyingRemoteUpdate = true;
+            try {
+                var normCode = String(payload.code).trim().toUpperCase();
+
+                // 1. Merge remote members into local users catalog without overwriting active user's own profile unless missing
+                var remoteMembers = Array.isArray(payload.members) ? payload.members : [];
+                for (var m = 0; m < remoteMembers.length; m++) {
+                    var rm = remoteMembers[m];
+                    if (!rm || !rm.id) continue;
+                    var existingUser = getUserById(rm.id);
+                    if (!existingUser) {
+                        appState.users.push({
+                            id: rm.id,
+                            name: rm.name || 'Membre',
+                            colorId: rm.colorId || 'blue'
+                        });
+                    } else if (rm.id !== appState.activeUserId && rm.name) {
+                        existingUser.name = rm.name;
+                        if (rm.colorId) existingUser.colorId = rm.colorId;
+                    }
+                }
+
+                // 2. Find existing list by code or id, or insert it
+                var existingList = null;
+                for (var i = 0; i < appState.lists.length; i++) {
+                    if (appState.lists[i].code.toUpperCase() === normCode || appState.lists[i].id === payload.list.id) {
+                        existingList = appState.lists[i];
+                        break;
+                    }
+                }
+
+                var targetListId = existingList ? existingList.id : payload.list.id;
+                var activeUser = getActiveUser();
+
+                var mergedMemberIds = Array.isArray(payload.list.memberIds) ? payload.list.memberIds.slice() : [];
+                if (activeUser && mergedMemberIds.indexOf(activeUser.id) === -1) {
+                    mergedMemberIds.push(activeUser.id);
+                }
+
+                if (existingList) {
+                    existingList.name = payload.list.name || existingList.name;
+                    existingList.icon = payload.list.icon || existingList.icon;
+                    existingList.code = normCode;
+                    existingList.memberIds = mergedMemberIds;
+                } else {
+                    existingList = {
+                        id: targetListId,
+                        name: payload.list.name || ('Liste ' + normCode),
+                        icon: payload.list.icon || '🛒',
+                        code: normCode,
+                        memberIds: mergedMemberIds
+                    };
+                    appState.lists.push(existingList);
+                }
+
+                // 3. Replace items for this list with the authoritative shared items
+                var incomingItems = Array.isArray(payload.items) ? payload.items : [];
+                appState.items = appState.items.filter(function(it) { return it.listId !== targetListId; });
+                for (var k = 0; k < incomingItems.length; k++) {
+                    var inc = incomingItems[k];
+                    if (!inc || !inc.name) continue;
+                    appState.items.push({
+                        id: inc.id || generateId('item'),
+                        listId: targetListId,
+                        name: inc.name,
+                        qty: inc.qty || '',
+                        category: inc.category || 'epicerie_sal',
+                        assignedTo: inc.assignedTo || '',
+                        checked: !!inc.checked,
+                        checkedBy: inc.checkedBy || null,
+                        checkedAt: inc.checkedAt || null
+                    });
+                }
+
+                if (switchToIt) {
+                    appState.activeListId = targetListId;
+                }
+
+                safeSaveState(appState);
+                renderApp();
+                return existingList;
+            } finally {
+                isApplyingRemoteUpdate = false;
+            }
+        }
+
+        // Background non-blocking Firestore attachment (uses global __firebase_config if provided by environment)
+        function initBackgroundCloudSync() {
+            try {
+                if (typeof window.__firebase_config === 'undefined' || !window.__firebase_config) {
+                    setCloudIndicator('local');
+                    return;
+                }
+                var cfg = typeof window.__firebase_config === 'string'
+                    ? JSON.parse(window.__firebase_config)
+                    : window.__firebase_config;
+                if (!cfg || !cfg.apiKey) {
+                    setCloudIndicator('local');
+                    return;
+                }
+
+                var appId = typeof window.__app_id !== 'undefined' ? String(window.__app_id) : 'panier-partage-default';
+                var baseUrl = 'https://www.gstatic.com/firebasejs/11.6.1/';
+
+                Promise.all([
+                    import(baseUrl + 'firebase-app.js'),
+                    import(baseUrl + 'firebase-auth.js'),
+                    import(baseUrl + 'firebase-firestore.js')
+                ]).then(function(mods) {
+                    var fbApp = mods[0].initializeApp(cfg);
+                    var auth = mods[1].getAuth(fbApp);
+                    var db = mods[2].getFirestore(fbApp);
+                    cloudDb = { db: db, appId: appId, fs: mods[2] };
+
+                    var authPromise = (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token)
+                        ? mods[1].signInWithCustomToken(auth, window.__initial_auth_token)
+                        : mods[1].signInAnonymously(auth);
+
+                    return authPromise;
+                }).then(function() {
+                    cloudReady = true;
+                    setCloudIndicator('online');
+                    syncAllLocalListsToCloud();
+                    subscribeToAllKnownLists();
+                }).catch(function() {
+                    cloudReady = false;
+                    setCloudIndicator('local');
+                });
+            } catch (e) {
+                setCloudIndicator('local');
+            }
+        }
+
+        function getCloudDocRef(code) {
+            if (!cloudReady || !cloudDb) return null;
+            var cleanCode = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            if (!cleanCode) return null;
+            return cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
+        }
+
+        function pushListToCloud(listId) {
+            if (!cloudReady || isApplyingRemoteUpdate) return;
+            var payload = buildListSnapshotPayload(listId);
+            if (!payload) return;
+            var docRef = getCloudDocRef(payload.code);
+            if (!docRef) return;
+            setCloudIndicator('syncing');
+            cloudDb.fs.setDoc(docRef, payload, { merge: true }).then(function() {
+                setCloudIndicator('online');
+            }).catch(function() {
+                setCloudIndicator('local');
+            });
+        }
+
+        function syncAllLocalListsToCloud() {
+            if (!cloudReady) return;
+            for (var i = 0; i < appState.lists.length; i++) {
+                pushListToCloud(appState.lists[i].id);
+            }
+        }
+
+        function subscribeToListCode(code) {
+            if (!cloudReady) return;
+            var cleanCode = String(code || '').trim().toUpperCase();
+            if (!cleanCode || cloudListUnsubscribers[cleanCode]) return;
+            var docRef = getCloudDocRef(cleanCode);
+            if (!docRef) return;
+
+            cloudListUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(docRef, function(snap) {
+                if (snap && snap.exists()) {
+                    var data = snap.data();
+                    mergeRemoteListPayload(data, false);
+                }
+            }, function() {});
+        }
+
+        function subscribeToAllKnownLists() {
+            if (!cloudReady) return;
+            for (var i = 0; i < appState.lists.length; i++) {
+                subscribeToListCode(appState.lists[i].code);
+            }
+        }
+
+        function fetchListFromCloudByCode(code) {
+            return new Promise(function(resolve) {
+                if (!cloudReady) {
+                    resolve(null);
+                    return;
+                }
+                var docRef = getCloudDocRef(code);
+                if (!docRef) {
+                    resolve(null);
+                    return;
+                }
+                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                    if (snap && snap.exists()) {
+                        resolve(snap.data());
+                    } else {
+                        resolve(null);
+                    }
+                }).catch(function() {
+                    resolve(null);
+                });
+            });
+        }
+
+        function checkIncomingSharedUrlHash() {
+            try {
+                var hash = window.location.hash || '';
+                var match = hash.match(/[#&?]share=([A-Za-z0-9\-_]+)/);
+                if (match && match[1]) {
+                    var jsonStr = decodeUtf8Base64(match[1]);
+                    var payload = JSON.parse(jsonStr);
+                    var imported = mergeRemoteListPayload(payload, true);
+                    if (imported) {
+                        if (window.history && window.history.replaceState) {
+                            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                        }
+                        setTimeout(function() {
+                            showToast('Liste "' + imported.name + '" importée avec ' + (payload.items ? payload.items.length : 0) + ' articles !');
+                        }, 200);
+                    }
+                }
+            } catch (e) {}
+        }
+
         function commitState() {
             safeSaveState(appState);
             if (syncChannel) {
                 try {
                     syncChannel.postMessage({ type: 'STATE_UPDATED', state: appState });
                 } catch (e) {}
+            }
+            if (cloudReady && !isApplyingRemoteUpdate && appState.activeListId) {
+                pushListToCloud(appState.activeListId);
+                subscribeToAllKnownLists();
             }
             renderApp();
         }
@@ -1332,6 +1651,9 @@
             var list = getActiveList();
             if (!list) return;
             var code = list.code;
+            if (cloudReady) {
+                pushListToCloud(list.id);
+            }
             try {
                 var tmp = document.createElement('input');
                 tmp.value = code;
@@ -1342,6 +1664,41 @@
                 showToast('Code ' + code + ' copié !');
             } catch (e) {
                 showToast('Code : ' + code);
+            }
+        };
+
+        window.shareFullListSnapshot = function() {
+            var list = getActiveList();
+            if (!list) return;
+            if (cloudReady) {
+                pushListToCloud(list.id);
+            }
+            var payload = buildListSnapshotPayload(list.id);
+            if (!payload) return;
+
+            var encoded = encodeUtf8Base64(JSON.stringify(payload));
+            var baseUrl = window.location.href.split('#')[0];
+            var shareUrl = baseUrl + '#share=' + encoded;
+
+            if (navigator.share) {
+                navigator.share({
+                    title: 'PanierPartagé — ' + list.name,
+                    text: 'Rejoins ma liste "' + list.name + '" (Code : ' + list.code + ') :',
+                    url: shareUrl
+                }).catch(function() {});
+                return;
+            }
+
+            try {
+                var tmp = document.createElement('input');
+                tmp.value = shareUrl;
+                document.body.appendChild(tmp);
+                tmp.select();
+                document.execCommand('copy');
+                document.body.removeChild(tmp);
+                showToast('Lien complet avec tous les articles copié !');
+            } catch (e) {
+                showToast('Code : ' + list.code);
             }
         };
 
@@ -1409,37 +1766,93 @@
 
         document.getElementById('join-list-form').addEventListener('submit', function(e) {
             e.preventDefault();
-            var code = document.getElementById('join-list-code').value.trim().toUpperCase();
-            if (!code) return;
+            var rawInput = document.getElementById('join-list-code').value.trim();
+            if (!rawInput) return;
 
-            var found = null;
-            for (var i = 0; i < appState.lists.length; i++) {
-                if (appState.lists[i].code.toUpperCase() === code) {
-                    found = appState.lists[i];
-                    break;
-                }
-            }
-            if (!found) {
-                // Create a shared list placeholder if user enters an external code
-                found = {
-                    id: generateId('list'),
-                    name: 'Liste partagée (' + code + ')',
-                    icon: '🤝',
-                    code: code,
-                    memberIds: appState.users.map(function(u) { return u.id; })
-                };
-                appState.lists.push(found);
-            } else {
-                var activeUser = getActiveUser();
-                if (found.memberIds.indexOf(activeUser.id) === -1) {
-                    found.memberIds.push(activeUser.id);
-                }
+            // Case 1: User pasted a full #share=... link or encoded payload
+            var shareMatch = rawInput.match(/share=([A-Za-z0-9\-_]+)/);
+            if (shareMatch && shareMatch[1]) {
+                try {
+                    var decodedPayload = JSON.parse(decodeUtf8Base64(shareMatch[1]));
+                    var importedFromLink = mergeRemoteListPayload(decodedPayload, true);
+                    if (importedFromLink) {
+                        if (cloudReady) {
+                            pushListToCloud(importedFromLink.id);
+                            subscribeToListCode(importedFromLink.code);
+                        }
+                        closeModal('list-modal');
+                        showToast('Liste "' + importedFromLink.name + '" récupérée avec ses articles !');
+                        return;
+                    }
+                } catch (err) {}
             }
 
-            appState.activeListId = found.id;
-            closeModal('list-modal');
-            commitState();
-            showToast('Liste "' + found.name + '" ouverte !');
+            var code = rawInput.toUpperCase();
+            var submitBtn = document.getElementById('join-list-submit-btn');
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Recherche de la liste...';
+            }
+
+            function finishJoin(remoteData) {
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Rejoindre et récupérer les articles';
+                }
+
+                if (remoteData && remoteData.list) {
+                    var syncedList = mergeRemoteListPayload(remoteData, true);
+                    if (syncedList) {
+                        if (cloudReady) {
+                            pushListToCloud(syncedList.id);
+                            subscribeToListCode(syncedList.code);
+                        }
+                        closeModal('list-modal');
+                        var itemCount = Array.isArray(remoteData.items) ? remoteData.items.length : 0;
+                        showToast('Liste "' + syncedList.name + '" récupérée (' + itemCount + ' article' + (itemCount > 1 ? 's' : '') + ') !');
+                        return;
+                    }
+                }
+
+                // Check if already exists locally
+                var foundLocal = null;
+                for (var i = 0; i < appState.lists.length; i++) {
+                    if (appState.lists[i].code.toUpperCase() === code) {
+                        foundLocal = appState.lists[i];
+                        break;
+                    }
+                }
+
+                if (foundLocal) {
+                    var activeUser = getActiveUser();
+                    if (foundLocal.memberIds.indexOf(activeUser.id) === -1) {
+                        foundLocal.memberIds.push(activeUser.id);
+                    }
+                    appState.activeListId = foundLocal.id;
+                    closeModal('list-modal');
+                    commitState();
+                    showToast('Liste "' + foundLocal.name + '" ouverte !');
+                } else {
+                    // Create or connect to code and subscribe to live updates
+                    var created = {
+                        id: generateId('list'),
+                        name: 'Liste partagée (' + code + ')',
+                        icon: '🤝',
+                        code: code,
+                        memberIds: appState.users.map(function(u) { return u.id; })
+                    };
+                    appState.lists.push(created);
+                    appState.activeListId = created.id;
+                    closeModal('list-modal');
+                    commitState();
+                    if (cloudReady) {
+                        subscribeToListCode(code);
+                    }
+                    showToast('Connecté au code ' + code + ' (utilisez "Partager le lien complet" si hors-cloud).');
+                }
+            }
+
+            fetchListFromCloudByCode(code).then(finishJoin);
         });
 
         window.openRenameModal = function() {
@@ -2093,7 +2506,9 @@
 
         // 15. Instant Synchronous Boot (< 50ms)
         setFormCategory('boucherie', false);
+        checkIncomingSharedUrlHash();
         renderApp();
+        initBackgroundCloudSync();
     </script>
 </body>
 </html>
