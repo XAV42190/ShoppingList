@@ -108,9 +108,10 @@
 
                     <!-- Foyer & Partage Button -->
                     <button type="button" onclick="openShareModal()"
-                        class="h-10 px-3.5 rounded-full bg-slate-900 active:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition shrink-0">
-                        <span id="cloud-sync-dot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="Synchronisation active"></span>
-                        <span>Foyer &amp; Partage</span>
+                        class="h-10 px-3.5 rounded-full bg-emerald-600 active:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition shrink-0">
+                        <span id="cloud-sync-dot" class="w-2 h-2 rounded-full bg-sky-300 shrink-0" title="Mode synchronisation"></span>
+                        <span>👥</span>
+                        <span>Foyer & Partage</span>
                     </button>
                 </div>
             </div>
@@ -179,9 +180,9 @@
                         </div>
                     </div>
 
-                    <button type="button" onclick="confirmDeleteCurrentList()" title="Supprimer cette liste"
-                        class="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 text-xs transition shrink-0">
-                        🗑️
+                    <button type="button" id="delete-or-leave-list-btn" onclick="confirmDeleteCurrentList()" title="Supprimer cette liste"
+                        class="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 text-xs font-bold transition shrink-0 flex items-center gap-1">
+                        <span>🗑️</span>
                     </button>
                 </div>
 
@@ -751,6 +752,7 @@
                         name: 'Courses de la semaine',
                         icon: '🛒',
                         code: 'SHOP-' + Math.floor(1000 + Math.random() * 9000),
+                        ownerId: u1,
                         memberIds: [u1, u2, u3]
                     },
                     {
@@ -758,6 +760,7 @@
                         name: 'Barbecue samedi',
                         icon: '🥩',
                         code: 'SHOP-' + Math.floor(1000 + Math.random() * 9000),
+                        ownerId: u1,
                         memberIds: [u1, u2, u3]
                     }
                 ],
@@ -872,10 +875,12 @@
                     name: targetList.name,
                     icon: targetList.icon || '🛒',
                     code: targetList.code.toUpperCase(),
+                    ownerId: targetList.ownerId || (activeUser ? activeUser.id : null),
                     memberIds: targetList.memberIds.slice()
                 },
                 members: listMembers,
                 items: listItems,
+                deleted: !!targetList.deleted,
                 updatedAt: Date.now()
             };
         }
@@ -992,6 +997,36 @@
                 var normCode = String(payload.code).trim().toUpperCase();
                 var activeUser = getActiveUser();
 
+                // 0. If the administrator deleted this shared list, remove it for all guests immediately
+                if (payload.deleted === true) {
+                    var deletedListObj = null;
+                    for (var dIdx = 0; dIdx < appState.lists.length; dIdx++) {
+                        if (appState.lists[dIdx].code.toUpperCase() === normCode || appState.lists[dIdx].id === payload.list.id) {
+                            deletedListObj = appState.lists[dIdx];
+                            break;
+                        }
+                    }
+                    if (deletedListObj) {
+                        var delName = deletedListObj.name;
+                        var delId = deletedListObj.id;
+                        appState.items = appState.items.filter(function(it) { return it.listId !== delId; });
+                        appState.lists = appState.lists.filter(function(l) { return l.id !== delId; });
+                        if (appState.activeListId === delId) {
+                            appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+                        }
+                        if (cloudListUnsubscribers[normCode]) {
+                            try { cloudListUnsubscribers[normCode](); } catch (unsubErr) {}
+                            delete cloudListUnsubscribers[normCode];
+                        }
+                        safeSaveState(appState);
+                        renderApp();
+                        setTimeout(function() {
+                            showToast('La liste "' + delName + '" a été supprimée par son administrateur.', true);
+                        }, 80);
+                    }
+                    return null;
+                }
+
                 // 1. Merge remote members into local users catalog (so owner sees guests & guests see owner)
                 var remoteMembers = Array.isArray(payload.members) ? payload.members : [];
                 if (payload.memberDirectory && typeof payload.memberDirectory === 'object') {
@@ -1059,6 +1094,7 @@
                     existingList.name = payload.list.name || existingList.name;
                     existingList.icon = payload.list.icon || existingList.icon;
                     existingList.code = normCode;
+                    existingList.ownerId = payload.list.ownerId || existingList.ownerId || (mergedMemberIds[0] || null);
                     existingList.memberIds = mergedMemberIds;
                 } else {
                     existingList = {
@@ -1066,6 +1102,7 @@
                         name: payload.list.name || ('Liste ' + normCode),
                         icon: payload.list.icon || '🛒',
                         code: normCode,
+                        ownerId: payload.list.ownerId || (mergedMemberIds[0] || null),
                         memberIds: mergedMemberIds
                     };
                     appState.lists.push(existingList);
@@ -1320,6 +1357,17 @@
                 if (appState.lists[i].id === appState.activeListId) return appState.lists[i];
             }
             return appState.lists[0] || null;
+        }
+
+        function isCurrentUserListAdmin(list) {
+            if (!list) return false;
+            var activeUser = getActiveUser();
+            if (!activeUser) return false;
+            // Backward compatibility: if ownerId was not stored on an old local list, first member is admin
+            if (!list.ownerId) {
+                return !Array.isArray(list.memberIds) || list.memberIds.length === 0 || list.memberIds[0] === activeUser.id;
+            }
+            return list.ownerId === activeUser.id;
         }
 
         function getColor(colorId) {
@@ -1826,14 +1874,18 @@
 
             var members = getListMembers(list);
             var activeUser = getActiveUser();
+            var ownerId = list.ownerId || (members[0] ? members[0].id : null);
             document.getElementById('share-participants-list').innerHTML = members.map(function(m) {
                 var c = getColor(m.colorId);
+                var isAdmin = m.id === ownerId;
                 return '<div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100">' +
                     '<div class="flex items-center gap-2.5">' +
                         '<span class="w-7 h-7 rounded-full text-white text-xs font-bold flex items-center justify-center" style="background-color:' + c.bg + '">' + getInitials(m.name) + '</span>' +
                         '<span class="text-xs font-bold text-slate-800">' + escapeHtml(m.name) + (m.id === activeUser.id ? ' (Vous)' : '') + '</span>' +
                     '</div>' +
-                    '<span class="text-[11px] font-semibold text-emerald-600">Accès complet</span>' +
+                    '<span class="text-[11px] font-bold ' + (isAdmin ? 'text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/70' : 'text-emerald-600') + '">' +
+                        (isAdmin ? '👑 Admin' : 'Invité') +
+                    '</span>' +
                 '</div>';
             }).join('');
 
@@ -1940,12 +1992,14 @@
             e.preventDefault();
             var name = document.getElementById('create-list-name').value.trim();
             if (!name) return;
+            var activeUser = getActiveUser();
 
             var newList = {
                 id: generateId('list'),
                 name: name,
                 icon: selectedNewListIcon,
                 code: 'SHOP-' + Math.floor(1000 + Math.random() * 9000),
+                ownerId: activeUser ? activeUser.id : null,
                 memberIds: appState.users.map(function(u) { return u.id; })
             };
             appState.lists.push(newList);
@@ -1994,6 +2048,10 @@
                 }
 
                 if (remoteData && remoteData.list) {
+                    if (remoteData.deleted === true) {
+                        showToast('Cette liste a été supprimée par son administrateur.', true);
+                        return;
+                    }
                     delete pendingJoinedCodes[code];
                     var syncedList = mergeRemoteListPayload(remoteData, true);
                     if (syncedList) {
@@ -2033,21 +2091,24 @@
                         name: 'Liste partagée (' + code + ')',
                         icon: '🤝',
                         code: code,
+                        ownerId: '__remote_owner__',
                         memberIds: activeUser2 ? [activeUser2.id] : []
                     };
                     appState.lists.push(created);
                     appState.activeListId = created.id;
                     closeModal('list-modal');
-                    safeSaveState(appState);
-                    renderApp();
-                    if (cloudReady) {
-                        subscribeToListCode(code);
-                    }
-                    showToast('Connecté au code ' + code + ' — en attente des articles...');
+                    commitState();
+                    announceGuestPresenceToCloud(created.id);
+                    subscribeToListCode(code);
+                    showToast('Recherche de la liste ' + code + '...');
                 }
             }
 
-            fetchListFromCloudByCode(code).then(finishJoin);
+            fetchListFromCloudByCode(code).then(function(remoteData) {
+                finishJoin(remoteData);
+            }).catch(function() {
+                finishJoin(null);
+            });
         });
 
         window.openRenameModal = function() {
@@ -2060,26 +2121,85 @@
         document.getElementById('rename-list-form').addEventListener('submit', function(e) {
             e.preventDefault();
             var list = getActiveList();
-            var newName = document.getElementById('rename-list-input').value.trim();
-            if (!list || !newName) return;
-            list.name = newName;
-            closeModal('rename-modal');
-            commitState();
-            showToast('Liste renommée');
+            var val = document.getElementById('rename-list-input').value.trim();
+            if (list && val) {
+                list.name = val;
+                closeModal('rename-modal');
+                commitState();
+                showToast('Liste renommée !');
+            }
         });
+
+        function broadcastListDeletionToCloud(list) {
+            if (!list || !list.code) return;
+            var cleanCode = String(list.code).trim().toUpperCase();
+            if (cloudListUnsubscribers[cleanCode]) {
+                try { cloudListUnsubscribers[cleanCode](); } catch (e) {}
+                delete cloudListUnsubscribers[cleanCode];
+            }
+            var sendTombstone = function() {
+                if (!cloudReady || !cloudDb) return;
+                var docRef = getCloudDocRef(cleanCode);
+                if (!docRef) return;
+                cloudDb.fs.setDoc(docRef, {
+                    v: 2,
+                    code: cleanCode,
+                    deleted: true,
+                    deletedAt: Date.now(),
+                    list: { id: list.id, name: list.name, code: cleanCode, ownerId: list.ownerId || null },
+                    items: [],
+                    members: []
+                }, { merge: false }).catch(function() {});
+            };
+            if (cloudReady) {
+                sendTombstone();
+            } else {
+                initBackgroundCloudSync().then(function(ok) {
+                    if (ok) sendTombstone();
+                });
+            }
+        }
 
         window.confirmDeleteCurrentList = function() {
             var list = getActiveList();
             if (!list) return;
-            document.getElementById('confirm-modal-title').textContent = 'Supprimer "' + list.name + '" ?';
-            document.getElementById('confirm-modal-desc').textContent = 'Tous les articles de cette liste seront supprimés.';
+            if (!isCurrentUserListAdmin(list)) {
+                showToast('Seul l’administrateur de cette liste peut la supprimer.', true);
+                return;
+            }
+            document.getElementById('confirm-modal-title').textContent = 'Supprimer "' + list.name + '" pour tout le monde ?';
+            document.getElementById('confirm-modal-desc').textContent = 'En tant qu’administrateur, cette liste et ses articles seront supprimés chez tous les participants.';
+            document.getElementById('confirm-modal-yes').textContent = 'Supprimer définitivement';
             document.getElementById('confirm-modal-yes').onclick = function() {
                 closeModal('confirm-modal');
+                broadcastListDeletionToCloud(list);
                 appState.items = appState.items.filter(function(it) { return it.listId !== list.id; });
                 appState.lists = appState.lists.filter(function(l) { return l.id !== list.id; });
                 appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
                 commitState();
-                showToast('Liste supprimée');
+                showToast('Liste supprimée pour tous les utilisateurs');
+            };
+            openModal('confirm-modal');
+        };
+
+        window.confirmLeaveCurrentList = function() {
+            var list = getActiveList();
+            if (!list) return;
+            document.getElementById('confirm-modal-title').textContent = 'Quitter "' + list.name + '" ?';
+            document.getElementById('confirm-modal-desc').textContent = 'La liste disparaîtra uniquement de votre appareil, mais restera active pour son administrateur.';
+            document.getElementById('confirm-modal-yes').textContent = 'Quitter la liste';
+            document.getElementById('confirm-modal-yes').onclick = function() {
+                closeModal('confirm-modal');
+                var cleanCode = String(list.code || '').trim().toUpperCase();
+                if (cloudListUnsubscribers[cleanCode]) {
+                    try { cloudListUnsubscribers[cleanCode](); } catch (e) {}
+                    delete cloudListUnsubscribers[cleanCode];
+                }
+                appState.items = appState.items.filter(function(it) { return it.listId !== list.id; });
+                appState.lists = appState.lists.filter(function(l) { return l.id !== list.id; });
+                appState.activeListId = appState.lists.length > 0 ? appState.lists[0].id : null;
+                commitState();
+                showToast('Vous avez quitté la liste partagée');
             };
             openModal('confirm-modal');
         };
@@ -2459,8 +2579,27 @@
             document.getElementById('active-list-code').textContent = activeList.code;
 
             var members = getListMembers(activeList);
-            document.getElementById('active-members-count').textContent =
-                members.length + (members.length > 1 ? ' membres' : ' membre');
+            var isAdmin = isCurrentUserListAdmin(activeList);
+            document.getElementById('active-members-count').innerHTML =
+                members.length + (members.length > 1 ? ' membres' : ' membre') +
+                (isAdmin
+                    ? ' <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 text-[10px] font-bold">👑 Admin</span>'
+                    : ' <span class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">Invité</span>');
+
+            var actionBtn = document.getElementById('delete-or-leave-list-btn');
+            if (actionBtn) {
+                if (isAdmin) {
+                    actionBtn.onclick = confirmDeleteCurrentList;
+                    actionBtn.title = 'Supprimer cette liste pour tout le monde';
+                    actionBtn.className = 'p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 text-xs font-bold transition shrink-0 flex items-center gap-1';
+                    actionBtn.innerHTML = '<span>🗑️</span>';
+                } else {
+                    actionBtn.onclick = confirmLeaveCurrentList;
+                    actionBtn.title = 'Quitter cette liste partagée';
+                    actionBtn.className = 'px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 hover:text-slate-900 active:bg-slate-200 text-[11px] font-bold transition shrink-0 flex items-center gap-1';
+                    actionBtn.innerHTML = '<span>🚪</span><span>Quitter</span>';
+                }
+            }
 
             // Populate Assignee Dropdown in Add Form
             var assigneeSelect = document.getElementById('item-assignee-select');
