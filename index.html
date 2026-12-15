@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-    <title>Shopping List — Listes de Courses</title>
+    <title>PanierPartagé — Listes de Courses Collaboratives</title>
     <meta name="theme-color" content="#059669">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -1109,6 +1109,19 @@
                     appState.items = otherItems.concat(mergedListItems);
                 }
 
+                // Preserve any local check-off events that haven't been reflected yet if remote timestamp is older
+                if (appState.localCheckOverrides && typeof appState.localCheckOverrides === 'object') {
+                    for (var idx = 0; idx < appState.items.length; idx++) {
+                        var curIt = appState.items[idx];
+                        var ov = appState.localCheckOverrides[curIt.id];
+                        if (ov && (!payload.updatedAt || ov.updatedAt >= payload.updatedAt)) {
+                            curIt.checked = ov.checked;
+                            curIt.checkedBy = ov.checkedBy;
+                            curIt.checkedAt = ov.checkedAt;
+                        }
+                    }
+                }
+
                 if (forceSwitchToList) {
                     appState.activeListId = targetList.id;
                 }
@@ -1121,89 +1134,102 @@
             }
         }
 
-        function announceGuestPresence(code) {
-            var cleanCode = String(code || '').trim().toUpperCase();
-            if (!cleanCode || isCodeDeleted(cleanCode)) return;
-            var activeUser = getActiveUser();
-            if (!activeUser) return;
-
-            var guestRecord = {
+        function publishItemCheckEvent(listCode, itemObj) {
+            var cleanCode = String(listCode || '').trim().toUpperCase();
+            if (!cleanCode || !itemObj) return;
+            var checkPayload = {
+                type: 'ITEM_CHECK_TOGGLE',
                 code: cleanCode,
-                id: activeUser.id,
-                name: activeUser.name,
-                colorId: activeUser.colorId || 'emerald',
-                updatedAt: Date.now()
+                itemId: itemObj.id,
+                checked: !!itemObj.checked,
+                checkedBy: itemObj.checkedBy || null,
+                checkedAt: itemObj.checkedAt || null,
+                updatedAt: Date.now(),
+                senderDevice: DEVICE_ID
             };
-            pendingGuestAnnouncements[cleanCode] = guestRecord;
+
+            if (!appState.localCheckOverrides) appState.localCheckOverrides = {};
+            appState.localCheckOverrides[itemObj.id] = {
+                checked: checkPayload.checked,
+                checkedBy: checkPayload.checkedBy,
+                checkedAt: checkPayload.checkedAt,
+                updatedAt: checkPayload.updatedAt
+            };
+            safeSaveState(appState);
 
             if (mqttClient && mqttConnected) {
                 try {
-                    var guestTopic = MQTT_TOPIC_PREFIX + '/guests/' + cleanCode + '/' + activeUser.id;
-                    mqttClient.publish(guestTopic, JSON.stringify(guestRecord), { qos: 1, retain: true });
+                    mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + cleanCode, JSON.stringify(checkPayload), { qos: 1 });
+                    // Also publish retained per-item check state so reopening the app always restores the latest check state
+                    mqttClient.publish(MQTT_TOPIC_PREFIX + '/checks/' + cleanCode + '/' + itemObj.id, JSON.stringify(checkPayload), { qos: 1, retain: true });
                 } catch (eMqtt) {}
             }
 
             if (syncChannel) {
                 try {
-                    syncChannel.postMessage({
-                        type: 'GUEST_ANNOUNCE',
-                        code: cleanCode,
-                        guest: guestRecord,
-                        senderTab: TAB_INSTANCE_ID
-                    });
+                    syncChannel.postMessage(Object.assign({}, checkPayload, { senderTab: TAB_INSTANCE_ID }));
                 } catch (eBc) {}
             }
 
-            var writeToCloud = function() {
-                if (!cloudReady || !cloudDb) return;
-                var guestDocId = cleanCode + '__' + activeUser.id;
-                var guestDocRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests', guestDocId);
-                cloudDb.fs.setDoc(guestDocRef, guestRecord, { merge: true }).catch(function() {});
+            if (cloudReady && cloudDb) {
+                var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
+                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                    if (!snap || !snap.exists()) return;
+                    var data = snap.data();
+                    if (!data || !Array.isArray(data.items)) return;
+                    var updatedItems = data.items.map(function(it) {
+                        if (it.id === itemObj.id) {
+                            return Object.assign({}, it, {
+                                checked: checkPayload.checked,
+                                checkedBy: checkPayload.checkedBy,
+                                checkedAt: checkPayload.checkedAt
+                            });
+                        }
+                        return it;
+                    });
+                    cloudDb.fs.setDoc(docRef, { items: updatedItems, updatedAt: Date.now() }, { merge: true }).catch(function() {});
+                }).catch(function() {});
+            }
+        }
+
+        function applyIncomingItemCheck(evCode, data) {
+            if (!evCode || !data || !data.itemId) return;
+            var changed = false;
+            if (!appState.localCheckOverrides) appState.localCheckOverrides = {};
+            var existingOv = appState.localCheckOverrides[data.itemId];
+            if (existingOv && data.updatedAt && existingOv.updatedAt > data.updatedAt) {
+                return;
+            }
+            appState.localCheckOverrides[data.itemId] = {
+                checked: !!data.checked,
+                checkedBy: data.checkedBy || null,
+                checkedAt: data.checkedAt || null,
+                updatedAt: data.updatedAt || Date.now()
             };
 
-            if (cloudReady) {
-                writeToCloud();
-            } else {
-                initBackgroundCloudSync().then(function(ok) {
-                    if (ok) writeToCloud();
-                });
+            for (var i = 0; i < appState.items.length; i++) {
+                if (appState.items[i].id === data.itemId) {
+                    if (appState.items[i].checked !== !!data.checked || appState.items[i].checkedBy !== (data.checkedBy || null)) {
+                        appState.items[i].checked = !!data.checked;
+                        appState.items[i].checkedBy = data.checkedBy || null;
+                        appState.items[i].checkedAt = data.checkedAt || null;
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+            if (changed) {
+                safeSaveState(appState);
+                renderApp();
+                // If we are the Admin of this list, immediately update the retained list snapshot so all devices stay in sync
+                for (var l = 0; l < appState.lists.length; l++) {
+                    if (appState.lists[l].code.toUpperCase() === evCode && isCurrentUserListAdmin(appState.lists[l])) {
+                        pushListToCloud(appState.lists[l].id);
+                        break;
+                    }
+                }
             }
         }
-
-        function pushListToCloud(listId) {
-            if (isApplyingRemoteUpdate) return;
-            var payload = buildListSnapshotPayload(listId);
-            if (!payload || isCodeDeleted(payload.code)) return;
-            var codeUpper = payload.code;
-
-            if (syncChannel) {
-                try {
-                    syncChannel.postMessage({
-                        type: 'LIST_SYNC',
-                        code: codeUpper,
-                        payload: payload,
-                        senderTab: TAB_INSTANCE_ID
-                    });
-                } catch (e) {}
-            }
-
-            if (mqttClient && mqttConnected) {
-                try {
-                    var listTopic = MQTT_TOPIC_PREFIX + '/lists/' + codeUpper;
-                    mqttClient.publish(listTopic, JSON.stringify(payload), { qos: 1, retain: true });
-                } catch (eMqtt) {}
-            }
-
-            if (!cloudReady || !cloudDb) return;
-            var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', codeUpper);
-            setCloudIndicator('syncing');
-            cloudDb.fs.setDoc(docRef, payload, { merge: true }).then(function() {
-                setCloudIndicator('online');
-            }).catch(function() {
-                setCloudIndicator(mqttConnected ? 'online' : 'local');
-            });
-        }
-
         function subscribeMqttTopicsForCode(code) {
             var cleanCode = String(code || '').trim().toUpperCase();
             if (!cleanCode || isCodeDeleted(cleanCode) || !mqttClient || !mqttConnected) return;
@@ -1212,183 +1238,119 @@
             try {
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/lists/' + cleanCode, { qos: 1 });
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/guests/' + cleanCode + '/+', { qos: 1 });
+                mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/checks/' + cleanCode + '/+', { qos: 1 });
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/events/' + cleanCode, { qos: 1 });
             } catch (e) {}
         }
 
-        function subscribeToListCode(code) {
-            var cleanCode = String(code || '').trim().toUpperCase();
-            if (!cleanCode || isCodeDeleted(cleanCode)) return;
-            subscribeMqttTopicsForCode(cleanCode);
-            if (!cloudReady || !cloudDb) return;
-
-            if (!cloudListUnsubscribers[cleanCode]) {
-                var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
-                cloudListUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(docRef, function(snap) {
-                    if (!snap || !snap.exists()) return;
-                    var data = snap.data();
-                    if (!data) return;
-                    if (data.deleted === true) {
-                        removeDeletedSharedListLocally(cleanCode, data.list && data.list.id);
-                        return;
-                    }
-                    var wasPending = !!pendingJoinedCodes[cleanCode];
-                    delete pendingJoinedCodes[cleanCode];
-                    mergeRemoteListPayload(data, wasPending);
-                }, function() {});
-            }
-
-            if (!cloudGuestUnsubscribers[cleanCode] && cloudDb.fs.collection && cloudDb.fs.query && cloudDb.fs.where) {
-                var guestsCol = cloudDb.fs.collection(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests');
-                var qGuests = cloudDb.fs.query(guestsCol, cloudDb.fs.where('code', '==', cleanCode));
-                cloudGuestUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(qGuests, function(querySnap) {
-                    if (!querySnap) return;
-                    var anyNewGuest = false;
-                    querySnap.forEach(function(gDoc) {
-                        var gData = gDoc.data();
-                        if (gData && gData.id) {
-                            var isNew = registerGuestOnListLocally(cleanCode, gData);
-                            if (isNew) anyNewGuest = true;
-                        }
-                    });
-                    if (anyNewGuest) {
-                        for (var i = 0; i < appState.lists.length; i++) {
-                            if (appState.lists[i].code.toUpperCase() === cleanCode && isCurrentUserListAdmin(appState.lists[i])) {
-                                pushListToCloud(appState.lists[i].id);
-                            }
-                        }
-                    }
-                }, function() {});
-            }
-        }
-
-        function pollAllActiveListsFromCloud() {
-            if (!cloudReady || !cloudDb) return;
-            for (var i = 0; i < appState.lists.length; i++) {
-                (function(lst) {
-                    var cUpper = lst.code.toUpperCase();
-                    if (isCodeDeleted(cUpper)) return;
-                    subscribeToListCode(cUpper);
-                    var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cUpper);
-                    cloudDb.fs.getDoc(docRef).then(function(snap) {
-                        if (!snap || !snap.exists()) return;
-                        var data = snap.data();
-                        if (!data) return;
-                        if (data.deleted === true) {
-                            removeDeletedSharedListLocally(cUpper, lst.id);
-                        } else if (!isCurrentUserListAdmin(lst) || isPlaceholderListName(lst.name, cUpper)) {
-                            mergeRemoteListPayload(data, false);
-                        }
-                    }).catch(function() {});
-                })(appState.lists[i]);
-            }
-        }
-
-        function startRealtimeHeartbeat() {
-            if (heartbeatIntervalId) return;
-            heartbeatIntervalId = setInterval(function() {
-                if (!mqttClient && typeof window.mqtt !== 'undefined') {
-                    initMqttRelay();
-                }
-                for (var i = 0; i < appState.lists.length; i++) {
-                    var lst = appState.lists[i];
-                    var cUpper = lst.code.toUpperCase();
-                    if (isCodeDeleted(cUpper)) continue;
-                    subscribeMqttTopicsForCode(cUpper);
-                    if (isCurrentUserListAdmin(lst)) {
-                        pushListToCloud(lst.id);
-                    } else {
-                        announceGuestPresence(cUpper);
-                    }
-                }
-                pollAllActiveListsFromCloud();
-            }, 3500);
-        }
-
         function initMqttRelay() {
-            if (mqttClient) return;
-            if (typeof window.mqtt === 'undefined' || !window.mqtt.connect) {
+            if (typeof window.mqtt === 'undefined') {
                 setTimeout(initMqttRelay, 400);
                 return;
             }
+            if (mqttClient) {
+                try { mqttClient.end(true); } catch (e) {}
+                mqttClient = null;
+            }
+            mqttConnected = false;
+            mqttSubscribedCodes = {};
+            var brokerUrl = MQTT_BROKERS[mqttBrokerIndex % MQTT_BROKERS.length];
+
             try {
-                var brokerUrl = MQTT_BROKERS[mqttBrokerIndex % MQTT_BROKERS.length];
-                var clientId = 'pp_' + DEVICE_ID + '_' + Math.random().toString(36).substring(2, 6);
                 mqttClient = window.mqtt.connect(brokerUrl, {
-                    clientId: clientId,
+                    clientId: 'pp_' + DEVICE_ID + '_' + Math.random().toString(36).substring(2, 6),
                     clean: true,
-                    connectTimeout: 7000,
-                    reconnectPeriod: 2500
+                    connectTimeout: 5000,
+                    reconnectPeriod: 4000
                 });
 
                 mqttClient.on('connect', function() {
                     mqttConnected = true;
                     mqttSubscribedCodes = {};
                     setCloudIndicator('online');
+
                     for (var i = 0; i < appState.lists.length; i++) {
                         var lst = appState.lists[i];
                         var cUpper = lst.code.toUpperCase();
-                        if (isCodeDeleted(cUpper)) continue;
                         subscribeMqttTopicsForCode(cUpper);
                         if (isCurrentUserListAdmin(lst)) {
                             pushListToCloud(lst.id);
                         } else {
                             announceGuestPresence(cUpper);
-                            try {
-                                mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + cUpper, JSON.stringify({
-                                    type: 'REQUEST_LIST_BY_CODE',
-                                    code: cUpper,
-                                    senderDevice: DEVICE_ID
-                                }), { qos: 1 });
-                            } catch (ePub) {}
                         }
                     }
+
+                    // Re-publish any local item check overrides so they stay retained on the broker
+                    if (appState.localCheckOverrides && typeof appState.localCheckOverrides === 'object') {
+                        for (var itIdx = 0; itIdx < appState.items.length; itIdx++) {
+                            var itObj = appState.items[itIdx];
+                            if (appState.localCheckOverrides[itObj.id]) {
+                                var parentList = null;
+                                for (var lIdx = 0; lIdx < appState.lists.length; lIdx++) {
+                                    if (appState.lists[lIdx].id === itObj.listId) {
+                                        parentList = appState.lists[lIdx];
+                                        break;
+                                    }
+                                }
+                                if (parentList) {
+                                    publishItemCheckEvent(parentList.code, itObj);
+                                }
+                            }
+                        }
+                    }
+
                     Object.keys(pendingJoinedCodes).forEach(function(pCode) {
                         subscribeMqttTopicsForCode(pCode);
                         announceGuestPresence(pCode);
-                        try {
-                            mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + pCode, JSON.stringify({
-                                type: 'REQUEST_LIST_BY_CODE',
-                                code: pCode,
-                                senderDevice: DEVICE_ID
-                            }), { qos: 1 });
-                        } catch (ePub2) {}
                     });
                 });
 
-                mqttClient.on('message', function(topic, messageBuf) {
+                mqttClient.on('message', function(topic, payloadBuf) {
                     try {
-                        var rawText = messageBuf ? messageBuf.toString() : '';
-                        if (!rawText) return;
-                        var data = JSON.parse(rawText);
+                        var rawStr = payloadBuf.toString();
+                        if (!rawStr) return;
+                        var data = JSON.parse(rawStr);
                         if (!data) return;
 
                         if (topic.indexOf(MQTT_TOPIC_PREFIX + '/lists/') === 0) {
                             var codeFromTopic = topic.split('/').pop().toUpperCase();
-                            if (data.deleted === true || isCodeDeleted(codeFromTopic)) {
+                            if (isCodeDeleted(codeFromTopic)) return;
+                            if (data.deleted === true) {
                                 removeDeletedSharedListLocally(codeFromTopic, data.list && data.list.id);
                                 return;
                             }
-                            var wasPending = !!pendingJoinedCodes[codeFromTopic];
+                            if (data.list && data.list.ownerId && appState.users.some(function(u) { return u.id === data.list.ownerId; })) {
+                                return;
+                            }
                             delete pendingJoinedCodes[codeFromTopic];
-                            mergeRemoteListPayload(data, wasPending);
+                            mergeRemoteListPayload(data, false);
                         } else if (topic.indexOf(MQTT_TOPIC_PREFIX + '/guests/') === 0) {
                             var parts = topic.split('/');
                             var gCode = (parts[parts.length - 2] || data.code || '').toUpperCase();
-                            if (!gCode || isCodeDeleted(gCode) || !data.id) return;
-                            var isNewGuest = registerGuestOnListLocally(gCode, data);
-                            for (var i = 0; i < appState.lists.length; i++) {
-                                if (appState.lists[i].code.toUpperCase() === gCode && isCurrentUserListAdmin(appState.lists[i])) {
-                                    if (isNewGuest && data.id !== appState.activeUserId) {
-                                        showToast('👋 ' + (data.name || 'Un invité') + ' a rejoint la liste !');
+                            if (!gCode || isCodeDeleted(gCode) || !data.guestId) return;
+                            var addedOrUpdated = registerGuestOnListLocally(gCode, {
+                                id: data.guestId,
+                                name: data.name || 'Invité',
+                                colorId: data.colorId || 'blue'
+                            });
+                            if (addedOrUpdated) {
+                                for (var l = 0; l < appState.lists.length; l++) {
+                                    if (appState.lists[l].code.toUpperCase() === gCode && isCurrentUserListAdmin(appState.lists[l])) {
+                                        pushListToCloud(appState.lists[l].id);
                                     }
-                                    pushListToCloud(appState.lists[i].id);
                                 }
                             }
+                        } else if (topic.indexOf(MQTT_TOPIC_PREFIX + '/checks/') === 0) {
+                            var chkParts = topic.split('/');
+                            var chkCode = (chkParts[chkParts.length - 2] || data.code || '').toUpperCase();
+                            if (!chkCode || isCodeDeleted(chkCode) || !data.itemId) return;
+                            applyIncomingItemCheck(chkCode, data);
                         } else if (topic.indexOf(MQTT_TOPIC_PREFIX + '/events/') === 0) {
                             var evCode = topic.split('/').pop().toUpperCase();
                             if (data.type === 'LIST_DELETED') {
                                 removeDeletedSharedListLocally(evCode, data.listId);
+                            } else if (data.type === 'ITEM_CHECK_TOGGLE') {
+                                applyIncomingItemCheck(evCode, data);
                             } else if (data.type === 'REQUEST_LIST_BY_CODE' && data.senderDevice !== DEVICE_ID) {
                                 for (var j = 0; j < appState.lists.length; j++) {
                                     if (appState.lists[j].code.toUpperCase() === evCode && isCurrentUserListAdmin(appState.lists[j])) {
@@ -1400,101 +1362,34 @@
                     } catch (eMsg) {}
                 });
 
-                mqttClient.on('error', function() {
-                    if (!mqttConnected) {
-                        try { mqttClient.end(true); } catch (eEnd) {}
-                        mqttClient = null;
-                        mqttBrokerIndex++;
-                        setTimeout(initMqttRelay, 1500);
-                    }
-                });
-
                 mqttClient.on('offline', function() {
                     mqttConnected = false;
                     if (!cloudReady) setCloudIndicator('syncing');
                 });
-            } catch (eInitMqtt) {
-                mqttClient = null;
+
+                mqttClient.on('error', function() {
+                    mqttConnected = false;
+                    mqttBrokerIndex++;
+                    if (!cloudReady) setCloudIndicator('syncing');
+                });
+            } catch (eInit) {
+                mqttConnected = false;
             }
         }
 
-        function initBackgroundCloudSync() {
-            if (cloudInitPromise) return cloudInitPromise;
-            cloudInitPromise = (async function() {
-                try {
-                    if (typeof __firebase_config === 'undefined' || !__firebase_config) {
-                        if (!mqttConnected) setCloudIndicator('syncing');
-                        return false;
-                    }
-                    var cfg = JSON.parse(__firebase_config);
-                    if (!cfg || !cfg.apiKey) {
-                        if (!mqttConnected) setCloudIndicator('syncing');
-                        return false;
-                    }
-                    var appMod = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js');
-                    var authMod = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js');
-                    var fsMod = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
-
-                    var fbApp = appMod.initializeApp(cfg);
-                    var fbAuth = authMod.getAuth(fbApp);
-                    var fbDb = fsMod.getFirestore(fbApp);
-                    var currentAppId = (typeof __app_id !== 'undefined' && __app_id) ? __app_id : 'panier-partage-app';
-
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await authMod.signInWithCustomToken(fbAuth, __initial_auth_token);
-                    } else {
-                        await authMod.signInAnonymously(fbAuth);
-                    }
-
-                    cloudDb = { db: fbDb, fs: fsMod, appId: currentAppId };
-                    cloudReady = true;
-                    setCloudIndicator('online');
-
-                    for (var i = 0; i < appState.lists.length; i++) {
-                        var lst = appState.lists[i];
-                        var cUpper = lst.code.toUpperCase();
-                        if (isCodeDeleted(cUpper)) continue;
-                        subscribeToListCode(cUpper);
-                        if (isCurrentUserListAdmin(lst)) {
-                            pushListToCloud(lst.id);
-                        } else {
-                            announceGuestPresence(cUpper);
-                        }
-                    }
-                    Object.keys(pendingJoinedCodes).forEach(function(pCode) {
-                        subscribeToListCode(pCode);
-                        announceGuestPresence(pCode);
-                    });
-                    pollAllActiveListsFromCloud();
-                    return true;
-                } catch (err) {
-                    if (!mqttConnected) setCloudIndicator('local');
-                    return false;
-                }
-            })();
-            return cloudInitPromise;
-        }
-
         if (syncChannel) {
-            syncChannel.onmessage = function(evt) {
-                var msg = evt && evt.data;
+            syncChannel.onmessage = function(ev) {
+                var msg = ev.data;
                 if (!msg || msg.senderTab === TAB_INSTANCE_ID) return;
-                if (msg.type === 'LIST_SYNC' && msg.payload) {
-                    var codeU = String(msg.code || '').toUpperCase();
-                    if (isCodeDeleted(codeU)) return;
-                    var wasPending = !!pendingJoinedCodes[codeU];
-                    delete pendingJoinedCodes[codeU];
-                    mergeRemoteListPayload(msg.payload, wasPending);
-                } else if (msg.type === 'GUEST_ANNOUNCE' && msg.guest) {
-                    var gCodeU = String(msg.code || '').toUpperCase();
-                    if (isCodeDeleted(gCodeU)) return;
-                    var isNew = registerGuestOnListLocally(gCodeU, msg.guest);
-                    for (var i = 0; i < appState.lists.length; i++) {
-                        if (appState.lists[i].code.toUpperCase() === gCodeU && isCurrentUserListAdmin(appState.lists[i])) {
-                            if (isNew && msg.guest.id !== appState.activeUserId) {
-                                showToast('👋 ' + (msg.guest.name || 'Un invité') + ' a rejoint la liste !');
+                if (msg.type === 'STATE_SNAPSHOT' && msg.payload) {
+                    mergeRemoteListPayload(msg.payload, false);
+                } else if (msg.type === 'GUEST_ANNOUNCE' && msg.code && msg.guest) {
+                    var gCode = String(msg.code).toUpperCase();
+                    if (registerGuestOnListLocally(gCode, msg.guest)) {
+                        for (var i = 0; i < appState.lists.length; i++) {
+                            if (appState.lists[i].code.toUpperCase() === gCode && isCurrentUserListAdmin(appState.lists[i])) {
+                                pushListToCloud(appState.lists[i].id);
                             }
-                            pushListToCloud(appState.lists[i].id);
                         }
                     }
                 } else if (msg.type === 'REQUEST_LIST_BY_CODE' && msg.code) {
@@ -1502,21 +1397,218 @@
                     for (var j = 0; j < appState.lists.length; j++) {
                         if (appState.lists[j].code.toUpperCase() === reqCode && isCurrentUserListAdmin(appState.lists[j])) {
                             pushListToCloud(appState.lists[j].id);
-                            break;
                         }
                     }
                 } else if (msg.type === 'LIST_DELETED' && msg.code) {
                     removeDeletedSharedListLocally(msg.code, msg.listId);
+                } else if (msg.type === 'ITEM_CHECK_TOGGLE' && msg.code) {
+                    applyIncomingItemCheck(String(msg.code).toUpperCase(), msg);
                 }
             };
         }
 
-        function commitState(skipCloudPush) {
+        function pushListToCloud(listId) {
+            var payload = buildListSnapshotPayload(listId);
+            if (!payload || isCodeDeleted(payload.code)) return;
+
+            var targetList = null;
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].id === listId) {
+                    targetList = appState.lists[i];
+                    break;
+                }
+            }
+            if (!targetList || !isCurrentUserListAdmin(targetList)) return;
+
+            if (mqttClient && mqttConnected) {
+                try {
+                    mqttClient.publish(
+                        MQTT_TOPIC_PREFIX + '/lists/' + payload.code,
+                        JSON.stringify(payload),
+                        { qos: 1, retain: true }
+                    );
+                } catch (eMqttPub) {}
+            }
+
+            if (syncChannel) {
+                try {
+                    syncChannel.postMessage({
+                        type: 'STATE_SNAPSHOT',
+                        payload: payload,
+                        senderTab: TAB_INSTANCE_ID
+                    });
+                } catch (e) {}
+            }
+
+            if (!cloudReady || !cloudDb) return;
+            var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', payload.code);
+            cloudDb.fs.setDoc(docRef, payload, { merge: true }).catch(function() {});
+        }
+
+        function announceGuestPresence(code) {
+            var cleanCode = String(code || '').trim().toUpperCase();
+            if (!cleanCode || isCodeDeleted(cleanCode)) return;
+            var activeUser = getActiveUser();
+            if (!activeUser) return;
+
+            var guestPayload = {
+                code: cleanCode,
+                guestId: activeUser.id,
+                name: activeUser.name,
+                colorId: activeUser.colorId || 'blue',
+                updatedAt: Date.now()
+            };
+
+            if (mqttClient && mqttConnected) {
+                try {
+                    subscribeMqttTopicsForCode(cleanCode);
+                    mqttClient.publish(
+                        MQTT_TOPIC_PREFIX + '/guests/' + cleanCode + '/' + activeUser.id,
+                        JSON.stringify(guestPayload),
+                        { qos: 1, retain: true }
+                    );
+                    mqttClient.publish(
+                        MQTT_TOPIC_PREFIX + '/events/' + cleanCode,
+                        JSON.stringify({ type: 'REQUEST_LIST_BY_CODE', code: cleanCode, senderDevice: DEVICE_ID }),
+                        { qos: 1 }
+                    );
+                } catch (eMqttGuest) {}
+            }
+
+            if (syncChannel) {
+                try {
+                    syncChannel.postMessage({
+                        type: 'GUEST_ANNOUNCE',
+                        code: cleanCode,
+                        guest: { id: activeUser.id, name: activeUser.name, colorId: activeUser.colorId || 'blue' },
+                        senderTab: TAB_INSTANCE_ID
+                    });
+                } catch (e) {}
+            }
+
+            if (!cloudReady || !cloudDb) {
+                pendingGuestAnnouncements[cleanCode] = true;
+                return;
+            }
+            delete pendingGuestAnnouncements[cleanCode];
+
+            var guestDocId = cleanCode + '__' + activeUser.id;
+            var guestRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests', guestDocId);
+            cloudDb.fs.setDoc(guestRef, guestPayload, { merge: true }).catch(function() {});
+
+            var listRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
+            var dirPatch = {};
+            dirPatch[activeUser.id] = { id: activeUser.id, name: activeUser.name, colorId: activeUser.colorId || 'blue' };
+            cloudDb.fs.setDoc(listRef, {
+                memberDirectory: dirPatch,
+                updatedAt: Date.now()
+            }, { merge: true }).catch(function() {});
+        }
+
+        function subscribeToListCode(code) {
+            var cleanCode = String(code || '').trim().toUpperCase();
+            if (!cleanCode || isCodeDeleted(cleanCode)) return;
+
+            subscribeMqttTopicsForCode(cleanCode);
+
+            if (!cloudReady || !cloudDb) return;
+
+            if (!cloudListUnsubscribers[cleanCode]) {
+                var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
+                cloudListUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(docRef, function(snap) {
+                    if (!snap || !snap.exists()) return;
+                    var data = snap.data();
+                    if (!data) return;
+
+                    if (data.deleted === true) {
+                        removeDeletedSharedListLocally(cleanCode, data.list && data.list.id);
+                        return;
+                    }
+
+                    delete pendingJoinedCodes[cleanCode];
+                    mergeRemoteListPayload(data, false);
+                }, function() {});
+            }
+
+            if (!cloudGuestUnsubscribers[cleanCode]) {
+                var guestsCol = cloudDb.fs.collection(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests');
+                var q = cloudDb.fs.query(guestsCol, cloudDb.fs.where('code', '==', cleanCode));
+                cloudGuestUnsubscribers[cleanCode] = cloudDb.fs.onSnapshot(q, function(querySnap) {
+                    if (!querySnap) return;
+                    var anyNewGuest = false;
+                    querySnap.forEach(function(docSnap) {
+                        var gData = docSnap.data();
+                        if (gData && gData.guestId) {
+                            var added = registerGuestOnListLocally(cleanCode, {
+                                id: gData.guestId,
+                                name: gData.name || 'Invité',
+                                colorId: gData.colorId || 'blue'
+                            });
+                            if (added) anyNewGuest = true;
+                        }
+                    });
+                    if (anyNewGuest) {
+                        for (var l = 0; l < appState.lists.length; l++) {
+                            if (appState.lists[l].code.toUpperCase() === cleanCode && isCurrentUserListAdmin(appState.lists[l])) {
+                                pushListToCloud(appState.lists[l].id);
+                            }
+                        }
+                    }
+                }, function() {});
+            }
+        }
+
+        function startRealtimeHeartbeat() {
+            if (heartbeatIntervalId) clearInterval(heartbeatIntervalId);
+            heartbeatIntervalId = setInterval(function() {
+                var activeList = getActiveList();
+                if (!activeList) return;
+                var cUpper = activeList.code.toUpperCase();
+                if (isCodeDeleted(cUpper)) return;
+
+                if (!mqttClient) {
+                    initMqttRelay();
+                } else if (mqttConnected) {
+                    subscribeMqttTopicsForCode(cUpper);
+                }
+
+                if (!isCurrentUserListAdmin(activeList)) {
+                    announceGuestPresence(cUpper);
+                    if (cloudReady && cloudDb && isPlaceholderListName(activeList.name, cUpper)) {
+                        var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cUpper);
+                        cloudDb.fs.getDoc(docRef).then(function(snap) {
+                            if (snap && snap.exists()) {
+                                mergeRemoteListPayload(snap.data(), false);
+                            }
+                        }).catch(function() {});
+                    }
+                } else {
+                    pushListToCloud(activeList.id);
+                    if (cloudReady && cloudDb) {
+                        var guestsCol = cloudDb.fs.collection(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_list_guests');
+                        var q = cloudDb.fs.query(guestsCol, cloudDb.fs.where('code', '==', cUpper));
+                        cloudDb.fs.getDocs(q).then(function(qs) {
+                            if (!qs) return;
+                            var changed = false;
+                            qs.forEach(function(ds) {
+                                var gd = ds.data();
+                                if (gd && gd.guestId && registerGuestOnListLocally(cUpper, { id: gd.guestId, name: gd.name, colorId: gd.colorId })) {
+                                    changed = true;
+                                }
+                            });
+                            if (changed) pushListToCloud(activeList.id);
+                        }).catch(function() {});
+                    }
+                }
+            }, 3500);
+        }
+
+        function commitState(skipPush) {
             safeSaveState(appState);
             renderApp();
-            if (!skipCloudPush) {
+            if (!skipPush && !isApplyingRemoteUpdate) {
                 var activeList = getActiveList();
-                if (activeList && !isCodeDeleted(activeList.code)) {
+                if (activeList) {
                     if (isCurrentUserListAdmin(activeList)) {
                         pushListToCloud(activeList.id);
                     } else {
@@ -1526,12 +1618,74 @@
             }
         }
 
+        function initBackgroundCloudSync() {
+            if (cloudInitPromise) return cloudInitPromise;
+
+            cloudInitPromise = new Promise(function(resolve) {
+                try {
+                    if (typeof __firebase_config === 'undefined' || !__firebase_config) {
+                        setCloudIndicator(mqttConnected ? 'online' : 'syncing');
+                        resolve(false);
+                        return;
+                    }
+                    var cfg = JSON.parse(__firebase_config);
+                    var appId = (typeof __app_id !== 'undefined' && __app_id) ? String(__app_id).replace(/[^a-zA-Z0-9_-]/g, '_') : 'panier-partage-v6';
+
+                    Promise.all([
+                        import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+                        import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+                        import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
+                    ]).then(function(mods) {
+                        var fbApp = mods[0].initializeApp(cfg);
+                        var auth = mods[1].getAuth(fbApp);
+                        var db = mods[2].getFirestore(fbApp);
+                        cloudDb = { db: db, fs: mods[2], appId: appId };
+
+                        var authPromise = (typeof __initial_auth_token !== 'undefined' && __initial_auth_token)
+                            ? mods[1].signInWithCustomToken(auth, __initial_auth_token).catch(function() { return mods[1].signInAnonymously(auth); })
+                            : mods[1].signInAnonymously(auth);
+
+                        authPromise.then(function() {
+                            cloudReady = true;
+                            setCloudIndicator('online');
+
+                            for (var i = 0; i < appState.lists.length; i++) {
+                                var lst = appState.lists[i];
+                                var cUpper = lst.code.toUpperCase();
+                                if (isCodeDeleted(cUpper)) continue;
+                                subscribeToListCode(cUpper);
+                                if (isCurrentUserListAdmin(lst) && !pendingJoinedCodes[cUpper]) {
+                                    pushListToCloud(lst.id);
+                                } else {
+                                    announceGuestPresence(cUpper);
+                                }
+                            }
+
+                            Object.keys(pendingGuestAnnouncements).forEach(function(pCode) {
+                                announceGuestPresence(pCode);
+                            });
+
+                            resolve(true);
+                        }).catch(function() {
+                            setCloudIndicator(mqttConnected ? 'online' : 'local');
+                            resolve(false);
+                        });
+                    }).catch(function() {
+                        setCloudIndicator(mqttConnected ? 'online' : 'local');
+                        resolve(false);
+                    });
+                } catch (err) {
+                    setCloudIndicator(mqttConnected ? 'online' : 'local');
+                    resolve(false);
+                }
+            });
+
+            return cloudInitPromise;
+        }
+
         window.forceSyncCurrentList = function() {
             var activeList = getActiveList();
-            if (!activeList) {
-                showToast('Aucune liste active à synchroniser');
-                return;
-            }
+            if (!activeList) return;
             var cUpper = activeList.code.toUpperCase();
             showToast('🔄 Synchronisation de ' + cUpper + '...');
 
@@ -1553,18 +1707,8 @@
                             code: cUpper,
                             senderDevice: DEVICE_ID
                         }), { qos: 1 });
-                    } catch (e) {}
+                    } catch (eReq) {}
                 }
-            }
-
-            if (syncChannel) {
-                try {
-                    syncChannel.postMessage({
-                        type: 'REQUEST_LIST_BY_CODE',
-                        code: cUpper,
-                        senderTab: TAB_INSTANCE_ID
-                    });
-                } catch (e) {}
             }
 
             initBackgroundCloudSync().then(function(ok) {
@@ -2232,6 +2376,7 @@
             var now = new Date();
             var hh = String(now.getHours()).padStart(2, '0');
             var mm = String(now.getMinutes()).padStart(2, '0');
+            var toggledItem = null;
 
             for (var i = 0; i < appState.items.length; i++) {
                 if (appState.items[i].id === itemId) {
@@ -2239,8 +2384,13 @@
                     appState.items[i].checked = nextState;
                     appState.items[i].checkedBy = nextState && activeUser ? activeUser.id : null;
                     appState.items[i].checkedAt = nextState ? (hh + ':' + mm) : null;
+                    toggledItem = Object.assign({}, appState.items[i]);
                     break;
                 }
+            }
+            var activeList = getActiveList();
+            if (activeList && toggledItem) {
+                publishItemCheckEvent(activeList.code, toggledItem);
             }
             commitState();
         };
