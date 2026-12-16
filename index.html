@@ -1109,7 +1109,6 @@
                     appState.items = otherItems.concat(mergedListItems);
                 }
 
-                // Preserve any local check-off events that haven't been reflected yet if remote timestamp is older
                 if (appState.localCheckOverrides && typeof appState.localCheckOverrides === 'object') {
                     for (var idx = 0; idx < appState.items.length; idx++) {
                         var curIt = appState.items[idx];
@@ -1160,7 +1159,6 @@
             if (mqttClient && mqttConnected) {
                 try {
                     mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + cleanCode, JSON.stringify(checkPayload), { qos: 1 });
-                    // Also publish retained per-item check state so reopening the app always restores the latest check state
                     mqttClient.publish(MQTT_TOPIC_PREFIX + '/checks/' + cleanCode + '/' + itemObj.id, JSON.stringify(checkPayload), { qos: 1, retain: true });
                 } catch (eMqtt) {}
             }
@@ -1221,7 +1219,6 @@
             if (changed) {
                 safeSaveState(appState);
                 renderApp();
-                // If we are the Admin of this list, immediately update the retained list snapshot so all devices stay in sync
                 for (var l = 0; l < appState.lists.length; l++) {
                     if (appState.lists[l].code.toUpperCase() === evCode && isCurrentUserListAdmin(appState.lists[l])) {
                         pushListToCloud(appState.lists[l].id);
@@ -1230,6 +1227,7 @@
                 }
             }
         }
+
         function subscribeMqttTopicsForCode(code) {
             var cleanCode = String(code || '').trim().toUpperCase();
             if (!cleanCode || isCodeDeleted(cleanCode) || !mqttClient || !mqttConnected) return;
@@ -1280,7 +1278,6 @@
                         }
                     }
 
-                    // Re-publish any local item check overrides so they stay retained on the broker
                     if (appState.localCheckOverrides && typeof appState.localCheckOverrides === 'object') {
                         for (var itIdx = 0; itIdx < appState.items.length; itIdx++) {
                             var itObj = appState.items[itIdx];
