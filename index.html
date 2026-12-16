@@ -787,6 +787,7 @@
         var pendingJoinedCodes = {};
         var pendingGuestAnnouncements = {};
         var knownGuestsByCode = {};
+        var guestAddedItemsByCode = {};
         var heartbeatIntervalId = null;
 
         function isCodeDeleted(code) {
@@ -1103,9 +1104,27 @@
 
                 if (Array.isArray(payload.items)) {
                     var otherItems = appState.items.filter(function(it) { return it.listId !== targetList.id; });
-                    var mergedListItems = payload.items.map(function(it) {
-                        return Object.assign({}, it, { listId: targetList.id });
-                    });
+                    var mergedMap = {};
+                    for (var pi = 0; pi < payload.items.length; pi++) {
+                        var pItem = Object.assign({}, payload.items[pi], { listId: targetList.id });
+                        mergedMap[pItem.id] = pItem;
+                    }
+                    // Keep guest-added items that are not yet in the admin snapshot
+                    if (guestAddedItemsByCode[normCode]) {
+                        Object.keys(guestAddedItemsByCode[normCode]).forEach(function(gItemId) {
+                            if (!mergedMap[gItemId]) {
+                                mergedMap[gItemId] = Object.assign({}, guestAddedItemsByCode[normCode][gItemId], { listId: targetList.id });
+                            }
+                        });
+                    }
+                    // Also keep local items created on this device that haven't been echoed back yet
+                    for (var li = 0; li < appState.items.length; li++) {
+                        var locIt = appState.items[li];
+                        if (locIt.listId === targetList.id && locIt.createdByDevice === DEVICE_ID && !mergedMap[locIt.id]) {
+                            mergedMap[locIt.id] = locIt;
+                        }
+                    }
+                    var mergedListItems = Object.keys(mergedMap).map(function(k) { return mergedMap[k]; });
                     appState.items = otherItems.concat(mergedListItems);
                 }
 
@@ -1228,6 +1247,73 @@
             }
         }
 
+        function publishGuestItemAdded(listCode, itemObj) {
+            var cleanCode = String(listCode || '').trim().toUpperCase();
+            if (!cleanCode || !itemObj) return;
+            var itemCopy = Object.assign({}, itemObj, { createdByDevice: DEVICE_ID });
+            if (!guestAddedItemsByCode[cleanCode]) guestAddedItemsByCode[cleanCode] = {};
+            guestAddedItemsByCode[cleanCode][itemCopy.id] = itemCopy;
+
+            var msgPayload = {
+                type: 'GUEST_ITEM_ADDED',
+                code: cleanCode,
+                item: itemCopy,
+                senderDevice: DEVICE_ID
+            };
+
+            if (mqttClient && mqttConnected) {
+                try {
+                    subscribeMqttTopicsForCode(cleanCode);
+                    mqttClient.publish(MQTT_TOPIC_PREFIX + '/guest_items/' + cleanCode + '/' + itemCopy.id, JSON.stringify(itemCopy), { qos: 1, retain: true });
+                    mqttClient.publish(MQTT_TOPIC_PREFIX + '/events/' + cleanCode, JSON.stringify(msgPayload), { qos: 1 });
+                } catch (eMqtt) {}
+            }
+
+            if (syncChannel) {
+                try {
+                    syncChannel.postMessage(Object.assign({}, msgPayload, { senderTab: TAB_INSTANCE_ID }));
+                } catch (eBc) {}
+            }
+
+            if (cloudReady && cloudDb) {
+                var docRef = cloudDb.fs.doc(cloudDb.db, 'artifacts', cloudDb.appId, 'public', 'data', 'shared_lists', cleanCode);
+                cloudDb.fs.getDoc(docRef).then(function(snap) {
+                    if (!snap || !snap.exists()) return;
+                    var data = snap.data();
+                    var existingItems = (data && Array.isArray(data.items)) ? data.items.slice() : [];
+                    if (!existingItems.some(function(x) { return x.id === itemCopy.id; })) {
+                        existingItems.push(itemCopy);
+                        cloudDb.fs.setDoc(docRef, { items: existingItems, updatedAt: Date.now() }, { merge: true }).catch(function() {});
+                    }
+                }).catch(function() {});
+            }
+        }
+
+        function applyIncomingGuestItem(evCode, itemObj) {
+            if (!evCode || !itemObj || !itemObj.id) return;
+            if (!guestAddedItemsByCode[evCode]) guestAddedItemsByCode[evCode] = {};
+            guestAddedItemsByCode[evCode][itemObj.id] = itemObj;
+
+            var targetList = null;
+            for (var i = 0; i < appState.lists.length; i++) {
+                if (appState.lists[i].code.toUpperCase() === evCode) {
+                    targetList = appState.lists[i];
+                    break;
+                }
+            }
+            if (!targetList) return;
+
+            var exists = appState.items.some(function(it) { return it.id === itemObj.id; });
+            if (!exists) {
+                appState.items.push(Object.assign({}, itemObj, { listId: targetList.id }));
+                safeSaveState(appState);
+                renderApp();
+                if (isCurrentUserListAdmin(targetList)) {
+                    pushListToCloud(targetList.id);
+                }
+            }
+        }
+
         function subscribeMqttTopicsForCode(code) {
             var cleanCode = String(code || '').trim().toUpperCase();
             if (!cleanCode || isCodeDeleted(cleanCode) || !mqttClient || !mqttConnected) return;
@@ -1236,6 +1322,7 @@
             try {
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/lists/' + cleanCode, { qos: 1 });
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/guests/' + cleanCode + '/+', { qos: 1 });
+                mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/guest_items/' + cleanCode + '/+', { qos: 1 });
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/checks/' + cleanCode + '/+', { qos: 1 });
                 mqttClient.subscribe(MQTT_TOPIC_PREFIX + '/events/' + cleanCode, { qos: 1 });
             } catch (e) {}
@@ -1275,22 +1362,9 @@
                             pushListToCloud(lst.id);
                         } else {
                             announceGuestPresence(cUpper);
-                        }
-                    }
-
-                    if (appState.localCheckOverrides && typeof appState.localCheckOverrides === 'object') {
-                        for (var itIdx = 0; itIdx < appState.items.length; itIdx++) {
-                            var itObj = appState.items[itIdx];
-                            if (appState.localCheckOverrides[itObj.id]) {
-                                var parentList = null;
-                                for (var lIdx = 0; lIdx < appState.lists.length; lIdx++) {
-                                    if (appState.lists[lIdx].id === itObj.listId) {
-                                        parentList = appState.lists[lIdx];
-                                        break;
-                                    }
-                                }
-                                if (parentList) {
-                                    publishItemCheckEvent(parentList.code, itObj);
+                            for (var gi = 0; gi < appState.items.length; gi++) {
+                                if (appState.items[gi].listId === lst.id && appState.items[gi].createdByDevice === DEVICE_ID) {
+                                    publishGuestItemAdded(cUpper, appState.items[gi]);
                                 }
                             }
                         }
@@ -1321,6 +1395,11 @@
                             }
                             delete pendingJoinedCodes[codeFromTopic];
                             mergeRemoteListPayload(data, false);
+                        } else if (topic.indexOf(MQTT_TOPIC_PREFIX + '/guest_items/') === 0) {
+                            var giParts = topic.split('/');
+                            var giCode = (giParts[giParts.length - 2] || '').toUpperCase();
+                            if (!giCode || isCodeDeleted(giCode) || !data.id) return;
+                            applyIncomingGuestItem(giCode, data);
                         } else if (topic.indexOf(MQTT_TOPIC_PREFIX + '/guests/') === 0) {
                             var parts = topic.split('/');
                             var gCode = (parts[parts.length - 2] || data.code || '').toUpperCase();
@@ -1346,6 +1425,8 @@
                             var evCode = topic.split('/').pop().toUpperCase();
                             if (data.type === 'LIST_DELETED') {
                                 removeDeletedSharedListLocally(evCode, data.listId);
+                            } else if (data.type === 'GUEST_ITEM_ADDED' && data.item) {
+                                applyIncomingGuestItem(evCode, data.item);
                             } else if (data.type === 'ITEM_CHECK_TOGGLE') {
                                 applyIncomingItemCheck(evCode, data);
                             } else if (data.type === 'REQUEST_LIST_BY_CODE' && data.senderDevice !== DEVICE_ID) {
@@ -1398,6 +1479,8 @@
                     }
                 } else if (msg.type === 'LIST_DELETED' && msg.code) {
                     removeDeletedSharedListLocally(msg.code, msg.listId);
+                } else if (msg.type === 'GUEST_ITEM_ADDED' && msg.code && msg.item) {
+                    applyIncomingGuestItem(String(msg.code).toUpperCase(), msg.item);
                 } else if (msg.type === 'ITEM_CHECK_TOGGLE' && msg.code) {
                     applyIncomingItemCheck(String(msg.code).toUpperCase(), msg);
                 }
@@ -2877,7 +2960,7 @@
                 assignedTo = appState.activeUserId;
             }
 
-            appState.items.push({
+            var newItemObj = {
                 id: generateId('item'),
                 listId: activeList.id,
                 name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
@@ -2886,12 +2969,17 @@
                 assignedTo: assignedTo,
                 checked: false,
                 checkedBy: null,
-                checkedAt: null
-            });
+                checkedAt: null,
+                createdByDevice: DEVICE_ID
+            };
+            appState.items.push(newItemObj);
 
             nameInput.value = '';
             qtyInput.value = '';
             formCategoryManuallySet = false;
+            if (!isAdmin) {
+                publishGuestItemAdded(activeList.code, newItemObj);
+            }
             commitState();
         });
 
